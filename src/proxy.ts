@@ -3,13 +3,13 @@
  * network gate for shell subprocess traffic. Bash/pwsh children inherit
  * `HTTP(S)_PROXY`/`ALL_PROXY` environment variables pointing here, and the
  * proxy adjudicates EVERY connection target against the loaded network
- * rules and the active policy mode — the domain decision lives in the
+ * rules and the active policy mode ??the domain decision lives in the
  * proxy layer, not in per-command wrappers.
  *
  * Boundaries (documented in the README): DSH's official `ctx.sandbox`
  * enforces FILE effects only, so network interception is entirely this
  * plugin's job; the proxy has no session context, so an `ask` decision at
- * the proxy layer cannot ride the interactive approval seam — it blocks
+ * the proxy layer cannot ride the interactive approval seam ??it blocks
  * the connection with a structured message and is audit-logged instead
  * (web tools get the real approval seam at `tools/pre-execute`).
  * @module dsh-permission-rules/proxy
@@ -47,7 +47,7 @@ export interface AmbientUpstream {
 /**
  * Resolve ambient upstream candidates the way the harness's own proxy policy
  * does: the scheme-specific name (lowercase first, blank treated as unset),
- * then `ALL_PROXY`, then — for https only — the http name. A value that is not
+ * then `ALL_PROXY`, then ??for https only ??the http name. A value that is not
  * a parseable `http(s)://` URL is dropped here; the runtime reports those once.
  * @param lookup - reads one environment name (the launch snapshot, or `process.env`).
  * @returns the usable candidates, each absent when it is unusable.
@@ -254,10 +254,10 @@ export class NetworkProxy {
    * The upstream one ALLOWED connection may be chained through, or undefined to
    * dial directly. Three vetoes, in order:
    *
-   * 1. a loopback target never chains — a proxy outside this host cannot route
+   * 1. a loopback target never chains ??a proxy outside this host cannot route
    *    its loopback, and the harness's own policy bypasses loopback for the same
    *    reason;
-   * 2. an `ips`-scoped decision never chains — chaining hands the hostname to
+   * 2. an `ips`-scoped decision never chains ??chaining hands the hostname to
    *    the upstream, so "the connection lands on an address the rules saw"
    *    (the issue #21 invariant) would stop holding exactly where the rules
    *    cared about the address;
@@ -348,7 +348,7 @@ export class NetworkProxy {
       // made on, so a hostname that re-resolves between adjudication and
       // connect (DNS rebinding) cannot reach an address the rules never
       // approved. An allow decision with NO adjudicated address (the name
-      // failed to resolve during adjudication) fails closed here — issue #23:
+      // failed to resolve during adjudication) fails closed here ??issue #23:
       // dialing the name would be a second resolution whose answer the rules
       // never saw, the same invariant connectUpstream enforces for CONNECT.
       const pinned = pinnedAddresses(adjudicated)
@@ -398,8 +398,8 @@ export class NetworkProxy {
    *
    * A target whose adjudication resolved no address FAILS here instead of
    * dialing the hostname (issue #21): dialing the name would be a second DNS
-   * resolution — the answer could differ from the one the rules were evaluated
-   * against — and it is the one remaining path where Node's happy-eyeballs
+   * resolution ??the answer could differ from the one the rules were evaluated
+   * against ??and it is the one remaining path where Node's happy-eyeballs
    * race applies, with its 250 ms `autoSelectFamilyAttemptTimeout` default
    * that kills any endpoint further away than that. Dialing an already-
    * resolved literal skips that algorithm entirely (net.js connects an IP
@@ -431,8 +431,8 @@ export class NetworkProxy {
   private async handleConnect(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     // Guard first (issue #12): a CONNECT socket is a raw Duplex handed over
     // by the HTTP server with no default 'error' handling, so a client reset
-    // in any window — the decision await, the 400 early return, or the 403
-    // early return — would emit an unhandled 'error' and crash the host
+    // in any window ??the decision await, the 400 early return, or the 403
+    // early return ??would emit an unhandled 'error' and crash the host
     // process. The handler closes over the tunnel holder so the same guard
     // doubles as tunnel teardown once an upstream exists.
     const tunnelHolder: { tunnel?: Duplex } = {}
@@ -517,6 +517,15 @@ export class NetworkProxy {
       ...(decision.ruleIndex !== undefined ? { ruleIndex: decision.ruleIndex } : {}),
       ...(decision.rule !== undefined ? { reason: decision.rule.reason } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
+
+  // NEW: tool name from attribution
+  toolName: attribution?.toolName ?? undefined,
+
+  // NEW: key arguments (truncated)
+  toolArgs: attribution?.toolArgs ?? undefined,
+
+  // NEW: session title
+  sessionTitle: attribution?.sessionTitle ?? undefined,,`r`n`r`n  // NEW: tool name from attribution`r`n  toolName: attribution?.toolName ?? undefined,`r`n`r`n  // NEW: key arguments (truncated)`r`n  toolArgs: attribution?.toolArgs ?? undefined,`r`n`r`n  // NEW: session title`r`n  sessionTitle: attribution?.sessionTitle ?? undefined,,
     }
     if (record.action === 'deny') this.stats.denied += 1
     else this.stats.askBlocked += 1
@@ -542,7 +551,7 @@ function connectTarget(authority: string): NetworkTarget | undefined {
 }
 
 /**
- * The literal addresses a connection may use — everything the decision was
+ * The literal addresses a connection may use ??everything the decision was
  * made on. Returning them keeps the connection on an adjudicated address
  * instead of letting a second DNS lookup pick a different one.
  * @param target - the adjudicated target.
@@ -576,7 +585,7 @@ function pinnedLookup(addresses: readonly string[]): NonNullable<RequestOptions[
  *
  * The snapshot pass covers EVERY name BEFORE any write: on Windows
  * `process.env` is case-insensitive, so the uppercase/lowercase spellings
- * share one variable — writing `HTTP_PROXY` mid-loop would otherwise
+ * share one variable ??writing `HTTP_PROXY` mid-loop would otherwise
  * poison the later snapshot of `http_proxy` and make the restore write
  * the proxy address back over the original.
  * @param port - the bound proxy port.
