@@ -4,3 +4,4 @@ coverage/
 *.tgz
 !vendor/dsh-auto-review-*.tgz
 .verification/
+.tmp/
