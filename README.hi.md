@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-hero-en-dark.webp">
-  <img src="docs/assets/dsh-permission-rules-hero-en-light.webp" width="100%" alt="dsh-permission-rules का निर्णय लेजर: क्रमबद्ध नियम श्रृंखला का पहला मेल, उसका deny निर्णय कार्ड, और शेल आउटबाउंड के लिए प्रॉक्सी पट्टी">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-dark.webp">
+  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-light.webp" width="100%" alt="dsh-permission-rules का निर्णय लेजर: क्रमबद्ध नियम श्रृंखला का पहला मेल, उसका deny निर्णय कार्ड, और शेल आउटबाउंड के लिए प्रॉक्सी पट्टी">
 </picture>
 
 # dsh-permission-rules
@@ -41,11 +41,11 @@ dsh plugin --profile <name> add dsh-permission-rules
 `dsh-permission-rules` हर टूल कॉल से पहले `tools/pre-execute` waterfall पर **`allow` / `deny` / `ask`** नियमों की क्रमबद्ध सूची रखता है — निर्धारक, तत्काल, ऑडिट-योग्य और आपके द्वारा शुद्ध YAML में लिखी गई। नियम ज्ञात कॉल तय करते हैं; अनिश्चित कॉल आधिकारिक approval seam पर जाती हैं, जहाँ समीक्षक मॉडल या इंसान उत्तर देता है। दूसरी परत Codex शैली की प्रोसेस-स्तरीय नेटवर्क नीति जोड़ती है: शेल सबप्रोसेस की आउटबाउंड ट्रैफ़िक अंतर्निहित स्थानीय HTTP/CONNECT प्रॉक्सी से गुज़रती है, जिसे नेटवर्क नियम या आधिकारिक sandbox presets पर मैप किए गए तीन मोड तय करते हैं।
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-flow-v5-dark.svg">
-  <img src="docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%" alt="dsh-permission-rules संरचना: टूल कॉल और शेल आउटबाउंड दो चैनल एक क्रमबद्ध नियम श्रृंखला में मिलते हैं, फिर टूल-कॉल और नेटवर्क-आउटबाउंड निर्णयों में बँटते हैं, और दो केवल-लॉग ऑडिट घटनाओं पर समाप्त होते हैं">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-dark.svg">
+  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%" alt="dsh-permission-rules संरचना: टूल कॉल और शेल आउटबाउंड दो चैनल एक क्रमबद्ध नियम श्रृंखला में मिलते हैं, फिर टूल-कॉल और नेटवर्क-आउटबाउंड निर्णयों में बँटते हैं, और दो केवल-लॉग ऑडिट घटनाओं पर समाप्त होते हैं">
 </picture>
 
-![dsh-permission-rules का असली टर्मिनल रन](docs/assets/dsh-permission-rules-demo.gif)
+![dsh-permission-rules का असली टर्मिनल रन](https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-demo.gif)
 
 *इस रिपॉज़िटरी में दर्ज असली रन का एनिमेटेड रीप्ले।*
 

@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-hero-zh-dark.webp">
-  <img src="docs/assets/dsh-permission-rules-hero-zh-light.webp" width="100%" alt="dsh-permission-rules 的裁决台账：有序规则链首个匹配命中、deny 裁决卡，以及 shell 出站流量的代理侧带">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-zh-dark.webp">
+  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-zh-light.webp" width="100%" alt="dsh-permission-rules 的裁决台账：有序规则链首个匹配命中、deny 裁决卡，以及 shell 出站流量的代理侧带">
 </picture>
 
 # dsh-permission-rules
@@ -40,15 +40,15 @@ dsh plugin --profile <name> add dsh-permission-rules
 
 ## 它是什么
 
-![dsh-permission-rules 真实终端运行](docs/assets/dsh-permission-rules-demo.gif)
+![dsh-permission-rules 真实终端运行](https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-demo.gif)
 
 *本仓库一次真实运行的动图回放。*
 
 `dsh-permission-rules` 在 `tools/pre-execute` waterfall 上为每次工具调用前置一份有序的 **`allow` / `deny` / `ask`** 规则列表——确定、即时、可审计，由你用纯 YAML 编写。规则裁决已知的调用；没把握的交给官方审批接缝，由评审模型或人裁决。它另外带一层 Codex 风格的进程级网络策略：shell 子进程的出站流量经内置本地 HTTP/CONNECT 代理，由网络规则或映射到官方沙箱预设的三档模式裁决。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-flow-v5-dark.svg">
-  <img src="docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%" alt="dsh-permission-rules 结构：工具调用与 shell 出站两条通道汇入同一条有序规则链，分流为工具裁决与网络出口两组结果，底部是两个仅日志审计事件">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-dark.svg">
+  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%" alt="dsh-permission-rules 结构：工具调用与 shell 出站两条通道汇入同一条有序规则链，分流为工具裁决与网络出口两组结果，底部是两个仅日志审计事件">
 </picture>
 
 *结构：两条通道（工具调用 / shell 出站）汇入同一条有序规则链，首个匹配胜出；随后分流为工具调用与网络出口两组裁决，收束于两个仅日志审计事件。*

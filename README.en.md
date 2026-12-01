@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-hero-en-dark.webp">
-  <img src="docs/assets/dsh-permission-rules-hero-en-light.webp" width="100%" alt="The dsh-permission-rules decision ledger: the first match in an ordered rule chain, its deny verdict card, and the proxy strip of the shell-egress channel">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-dark.webp">
+  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-light.webp" width="100%" alt="The dsh-permission-rules decision ledger: the first match in an ordered rule chain, its deny verdict card, and the proxy strip of the shell-egress channel">
 </picture>
 
 # dsh-permission-rules
@@ -43,8 +43,8 @@ dsh plugin --profile <name> add dsh-permission-rules
 `dsh-permission-rules` puts an ordered **`allow` / `deny` / `ask`** rule list in front of every tool call on the `tools/pre-execute` waterfall — deterministic, instant, auditable, and written by you in plain YAML. Rules decide the calls you know; the uncertain ones go to the official approval seam, answered by a reviewer model or a human. A second layer adds a Codex-style process-level network policy: shell-subprocess egress flows through a built-in local HTTP/CONNECT proxy, adjudicated by network rules or by three modes mapped onto the official sandbox presets.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-flow-v5-dark.svg">
-  <img src="docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%" alt="dsh-permission-rules structure: tool calls and shell egress converge on one ordered rule chain, fork into tool-call and network-egress verdict banks, and close on two log-only audit events">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-dark.svg">
+  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%" alt="dsh-permission-rules structure: tool calls and shell egress converge on one ordered rule chain, fork into tool-call and network-egress verdict banks, and close on two log-only audit events">
 </picture>
 
 *Structure: two channels (tool calls / shell egress) converge on one ordered rule chain — first match wins — then fork into tool-call and network-egress verdicts, closed by two log-only audit events.*
@@ -138,7 +138,7 @@ Every hit **and** every passthrough is audit-logged as a `permissionRules/decisi
 
 ### Examples
 
-![dsh-permission-rules: real terminal run](docs/assets/dsh-permission-rules-demo.gif)
+![dsh-permission-rules: real terminal run](https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-demo.gif)
 
 *Animated replay of a real run recorded in this repository.*
 
