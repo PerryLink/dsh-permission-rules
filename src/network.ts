@@ -3,7 +3,7 @@
  * and the local HTTP/CONNECT proxy: the three policy modes mapped onto the
  * official sandbox presets, proxy-layer first-match evaluation over the
  * loaded rule chains, and the mode-default fallback decision. No I/O, no
- * process state — unit-testable and replayable.
+ * process state ??unit-testable and replayable.
  * @module dsh-permission-rules/network
  */
 
@@ -25,7 +25,7 @@ export type UnlistedAction = 'ask' | 'deny'
  * `read-only` defaults to no network (whitelist only), `workspace-write`
  * keeps a whitelist with ask/deny for unlisted targets, and
  * `danger-full-access` opens everything (rules can still narrow it). Any
- * other value falls back to `fallback` — hosts without the sandbox-policy
+ * other value falls back to `fallback` ??hosts without the sandbox-policy
  * service therefore stay permissive, preserving pre-network behavior.
  * @param sandbox - the resolved sandbox mode, or undefined.
  * @param fallback - the mode used when the preset is unknown/absent.
@@ -159,7 +159,7 @@ export function blockMessage(decision: NetworkDecision): string {
   if (decision.matched) {
     const rulePart = decision.ruleIndex !== undefined ? ` by rule ${decision.ruleIndex + 1}` : ''
     if (decision.action === 'ask') {
-      return `[network: blocked pending approval${rulePart}] ${reason}\n(subprocess connections cannot ride the interactive approval seam — ask your user or add an allow rule for this target)`
+      return `[network: blocked pending approval${rulePart}] ${reason}\n(subprocess connections cannot ride the interactive approval seam ??ask your user or add an allow rule for this target)`
     }
     return `[network: denied${rulePart}] ${reason}`
   }

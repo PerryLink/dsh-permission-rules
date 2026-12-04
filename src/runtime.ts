@@ -1,6 +1,6 @@
 /**
  * Runtime of `dsh-permission-rules`: per-workspace rule loading (project
- * file chain by session cwd → fallback path → empty set), the
+ * file chain by session cwd ??fallback path ??empty set), the
  * `tools/pre-execute` listener that turns a first-match hit into a
  * deny/ask decision (and NEVER short-circuits on allow or passthrough),
  * the `permissionRules/decision` audit event, the `/rules` session command
@@ -101,11 +101,11 @@ const IN_FLIGHT_TTL_MS = 10 * 60 * 1000
 const POLLING_WATCH_INTERVAL_MS = 300
 
 /**
- * Whether one watched path lies under a WSL drvfs mount (`/mnt/<drive>/…`),
- * where inotify-style change events are known to be unreliable — chokidar
+ * Whether one watched path lies under a WSL drvfs mount (`/mnt/<drive>/?�`),
+ * where inotify-style change events are known to be unreliable ??chokidar
  * then has to poll (issue #19 item 1). The separator is normalized first so
  * the check also recognizes the path as the Windows side spells it; a
- * Windows drive path (`D:\…`) never matches.
+ * Windows drive path (`D:\?�`) never matches.
  * @param path - the watched file or directory path.
  * @returns true when the path addresses a drvfs mount.
  */
@@ -115,7 +115,7 @@ export function isDvrfsPath(path: string): boolean {
 
 /**
  * Whether the running kernel is WSL's, as `/proc/version` reports it. Every
- * WSL kernel string carries `microsoft` (`…-microsoft-standard-WSL2`), which
+ * WSL kernel string carries `microsoft` (`??microsoft-standard-WSL2`), which
  * is what the issue asks the detection to key on; a non-WSL Linux kernel
  * never does, and hosts without `/proc/version` (Windows, macOS) answer
  * false.
@@ -234,8 +234,8 @@ export class PermissionRulesRuntime {
 
   /**
    * Resolve which files serve a workspace, nearest first: the USER rule
-   * files (project file under the session cwd — or an absolute `rulesFile`
-   * — with `searchUp` also merging every parent directory's file on the
+   * files (project file under the session cwd ??or an absolute `rulesFile`
+   * ??with `searchUp` also merging every parent directory's file on the
    * way to the root, else the configured fallback, else `[]`), followed by
    * the built-in high-risk baseline when enabled. The baseline sits LAST so
    * first-match semantics let any nearer user rule override it; with no
@@ -255,7 +255,7 @@ export class PermissionRulesRuntime {
     return this.config.builtin.enabled ? this.config.builtin.path : undefined
   }
 
-  /** The user rule files serving a workspace (project chain → fallback → empty), nearest first. */
+  /** The user rule files serving a workspace (project chain ??fallback ??empty), nearest first. */
   private resolveUserSources(cwd: string): string[] {
     if (this.config.searchUp) {
       const sources: string[] = []
@@ -290,7 +290,7 @@ export class PermissionRulesRuntime {
    * Per-rule failures (a bad glob/regex, an unknown field or action, a
    * missing reason) no longer fail the whole load: that rule is disabled,
    * reported with its 0-based document index and source file, and every
-   * other rule — in that file and in every other file of the chain — stays
+   * other rule ??in that file and in every other file of the chain ??stays
    * active (issue #49). FILE-level failures (unreadable file, invalid YAML,
    * unknown top-level field, `rules` not a list, or a total over
    * `maxRules`) still follow `badFilePolicy`: `'ignore-with-warning'`
@@ -390,7 +390,7 @@ export class PermissionRulesRuntime {
       loaded = this.load(cwd)
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error)
-      this.ctx.logger.error(`permission-rules: STARTUP: cannot load the rule chain for ${cwd}: ${message} — tool calls in this workspace will fail until the file is fixed (run /rules reload after fixing it)`)
+      this.ctx.logger.error(`permission-rules: STARTUP: cannot load the rule chain for ${cwd}: ${message} ??tool calls in this workspace will fail until the file is fixed (run /rules reload after fixing it)`)
       return
     }
     const issues = loaded.issues ?? []
@@ -503,11 +503,11 @@ export class PermissionRulesRuntime {
    * (first match wins, short-circuiting downstream listeners); an allow hit
    * and a passthrough MUST delegate via `next()` so later listeners keep
    * their say. Network-scoped rule hits on tool calls carry the structured
-   * `[network: …]` marker; when NO rule matches a web tool
+   * `[network: ?�]` marker; when NO rule matches a web tool
    * (`web_fetch`/`web_search`) the network mode default applies (deny-all
-   * denies, whitelist asks/denies, allow-all passes) — shell tools are
+   * denies, whitelist asks/denies, allow-all passes) ??shell tools are
    * NOT gated here, the proxy enforces their traffic per connection.
-   * Under `enforce: false` (dry-run) a deny/ask hit also delegates — the
+   * Under `enforce: false` (dry-run) a deny/ask hit also delegates ??the
    * record keeps the would-be action with `dryRun: true` and the actual
    * downstream outcome. Audit is appended once the final outcome is
    * known, so the recorded `outcome` matches what the waterfall settled
@@ -572,7 +572,7 @@ export class PermissionRulesRuntime {
    * log. Hosts whose `Session.append` predates the marker (the rc.6 line)
    * or keeps the later surface-only signature (the `0.1.2-rc`, `0.1.3-alpha`
    * and `0.1.5-alpha` lines) silently drop the options bag, leaving the
-   * event unmarked and sessions unresumable on stricter hosts — the runtime
+   * event unmarked and sessions unresumable on stricter hosts ??the runtime
    * therefore detects such hosts BEFORE the first append (peer version) and
    * re-checks after the first append (returned envelope), then degrades:
    * session-log audit is disabled with a one-time warning unless
@@ -636,7 +636,7 @@ export class PermissionRulesRuntime {
    * load/reload failure left empty or previous rules, or per-rule load
    * errors disabled entries), `out-of-scope` when no rule file applies to
    * the workspace at all, `no-match` otherwise. A `fail`-policy initial
-   * load never reaches this point — it throws instead.
+   * load never reaches this point ??it throws instead.
    */
   private passthroughReason(loaded: LoadedRules): PassthroughReason {
     if (loaded.lastError !== undefined || (loaded.issues?.length ?? 0) > 0) return 'rules-not-loaded'
@@ -665,8 +665,8 @@ export class PermissionRulesRuntime {
 
   /**
    * Resolve the network policy mode. An explicit config mode wins; `auto`
-   * maps the official sandbox preset (`read-only` → deny-all,
-   * `workspace-write` → whitelist, `danger-full-access` → allow-all) with
+   * maps the official sandbox preset (`read-only` ??deny-all,
+   * `workspace-write` ??whitelist, `danger-full-access` ??allow-all) with
    * `network.autoFallback` covering hosts without the sandbox-policy
    * service (rc.6 and friends stay permissive until configured). For web
    * tools the SESSION's resolved mode is used; the proxy resolves without
@@ -713,10 +713,8 @@ export class PermissionRulesRuntime {
 
   /**
    * The CONFIGURED chain a session-less connection is judged against: the
-   * chain for the host process's own working directory (project rule file →
-   * an absolute `rulesFile` → the configured fallback → the shipped
-   * baseline), loaded on first use. Proxy traffic that carries no session —
-   * the harness's own plugin-market catalog/update/npm lookups at boot — used
+   * chain for the host process's own working directory (project rule file ??   * an absolute `rulesFile` ??the configured fallback ??the shipped
+   * baseline), loaded on first use. Proxy traffic that carries no session ??   * the harness's own plugin-market catalog/update/npm lookups at boot ??used
    * to be judged against an empty chain and therefore always hit the mode
    * default, so a target an already-configured allow rule permits stayed
    * blocked until some session had run a tool call (issue #18). The chain is
@@ -726,8 +724,8 @@ export class PermissionRulesRuntime {
    * chains). It is not watched either: the session-less window is the boot
    * window, and the first tool call of any session takes over with the normal
    * per-workspace chain, which is watched. An EXPLICIT reload still drops this
-   * cache ({@link invalidateHostChain}) — `/rules reload`, the settings-page
-   * reload and a settings save all reach it — because during the boot window a
+   * cache ({@link invalidateHostChain}) ??`/rules reload`, the settings-page
+   * reload and a settings save all reach it ??because during the boot window a
    * corrected rule otherwise had no effect short of restarting the process.
    * @returns the configured chain, or undefined when it cannot be loaded (the mode default then applies).
    */
@@ -763,7 +761,7 @@ export class PermissionRulesRuntime {
 
   /** Mark one delegated shell execution as in-flight (newest attribution wins). */
   private markShell(exec: ToolExecution): void {
-    this.inFlight.set(String(exec.callId), { tool: exec.name, callId: exec.callId, startedAt: Date.now(), agent: exec.agent })
+    this.inFlight.set(String(exec.callId), { tool: exec.name, callId: exec.callId, startedAt: Date.now(), agent: exec.agent, toolName: exec.name, toolArgs: this.extractToolArgs(exec), sessionTitle: this.getSessionTitle(exec) })
   }
 
   /** Drop one shell execution when it settles. */
@@ -873,7 +871,7 @@ export class PermissionRulesRuntime {
       const { mode, sandboxMode } = this.resolveNetworkMode()
       this.ctx.logger.info(`permission-rules: network proxy listening on ${cfg.proxyBind}:${port} (mode ${mode}${sandboxMode !== undefined ? `, sandbox ${sandboxMode}` : ''})`)
     } catch (error: unknown) {
-      this.ctx.logger.warn(`permission-rules: network proxy failed to bind on ${cfg.proxyBind}:${cfg.proxyPort} (${String(error)}) — shell network policy is INACTIVE; file/command rules stay active`)
+      this.ctx.logger.warn(`permission-rules: network proxy failed to bind on ${cfg.proxyBind}:${cfg.proxyPort} (${String(error)}) ??shell network policy is INACTIVE; file/command rules stay active`)
     }
   }
 
@@ -885,7 +883,7 @@ export class PermissionRulesRuntime {
    */
   async onNetworkConfigChanged(): Promise<void> {
     if (!this.config.network.enabled) return
-    // The chain inputs (rulesFile, fallbackPath, …) may have changed with the
+    // The chain inputs (rulesFile, fallbackPath, ?? may have changed with the
     // config, so the session-less chain must be re-read rather than reused.
     this.invalidateHostChain()
     await this.networkProxy?.close()
@@ -898,7 +896,7 @@ export class PermissionRulesRuntime {
    * Capture the launch environment's proxy names exactly ONCE, before this
    * plugin injects its own. `onNetworkConfigChanged()` closes the old proxy and
    * restores the environment around a rebind, so a second capture could read
-   * this plugin's own address back as if the operator had exported it — hence
+   * this plugin's own address back as if the operator had exported it ??hence
    * the memo. The launch snapshot is immutable and preferred; `process.env` is
    * the fallback for hosts that expose no snapshot.
    */
@@ -932,7 +930,7 @@ export class PermissionRulesRuntime {
   /**
    * The upstream getter the proxy consults per connection. Undefined when the
    * setting is `off`, when no candidate is usable, or when the candidate points
-   * back into this very proxy — a self-loop would recurse forever, so chaining
+   * back into this very proxy ??a self-loop would recurse forever, so chaining
    * is disabled for it and warned about once.
    */
   private upstreamFor(): AmbientUpstream | undefined {
@@ -1025,7 +1023,7 @@ export class PermissionRulesRuntime {
    * currently loaded source plus the per-workspace project files, the
    * configured fallback, and the host-level project file the session-less
    * chain resolves (so a not-yet-existing project file can be created). The
-   * editor never touches arbitrary paths — and the built-in baseline is
+   * editor never touches arbitrary paths ??and the built-in baseline is
    * excluded entirely (it is a shipped, read-only baseline, shown via
    * `/rules` attribution instead).
    */
@@ -1085,7 +1083,7 @@ export class PermissionRulesRuntime {
 
   /**
    * Validate and write one known rule file. The document must parse and
-   * compile (same checks as a load) BEFORE anything is written — an
+   * compile (same checks as a load) BEFORE anything is written ??an
    * invalid edit is rejected with its error and the file stays untouched.
    * After a successful write every cached workspace reloads so the edit
    * is in effect immediately.
@@ -1129,13 +1127,13 @@ export class PermissionRulesRuntime {
    * runtime makes for that target afterwards.
    *
    * Why index 0: rules are first-match-wins, so appending the rule after an
-   * existing `deny` would leave the connection blocked — the rule would be
+   * existing `deny` would leave the connection blocked ??the rule would be
    * dead text the operator cannot see the reason for.
    *
    * Why `domains` only: that dimension is subdomain-inclusive and
    * port/scheme-agnostic; narrowing the generated rule to the blocked port
    * would re-block the same host on its next connection from another port.
-   * The rule can never widen TOOL permissions either — an allow hit on
+   * The rule can never widen TOOL permissions either ??an allow hit on
    * `tools/pre-execute` is delegated downstream, never claimed.
    *
    * Failure modes are fail-closed and leave the disk untouched: the action is
@@ -1146,8 +1144,8 @@ export class PermissionRulesRuntime {
    * `parseRulesDocument` + `compileRules` gate every hand edit passes.
    *
    * The write goes through {@link saveRuleFile}, so the per-workspace chains
-   * AND the session-less host chain are re-read — no restart, no
-   * `/rules reload` — and the returned `outcome` is the REAL decision
+   * AND the session-less host chain are re-read ??no restart, no
+   * `/rules reload` ??and the returned `outcome` is the REAL decision
    * recomputed after the write (with the target as given, no DNS: an
    * `ips`-scoped allow rule cannot be seen here). Cross-process concurrent
    * writes to one rule file are out of scope: last writer wins.
@@ -1238,7 +1236,7 @@ export class PermissionRulesRuntime {
   /** One-time warning that session-log audit was disabled to keep session logs loadable. */
   private warnUnmarkedAuditHost(): void {
     this.ctx.logger.warn(
-      'permission-rules: this host cannot safely persist ignorable-marked audit events (its Session.append predates the marker, or its read path refuses plugin events), which would make sessions unresumable on stricter harness builds — session-log audit is disabled; set allowUnmarkedAudit: true to opt back in, and repair existing logs with scripts/repair-session-logs.mjs (see https://github.com/PerryLink/dsh-permission-rules/issues/2)',
+      'permission-rules: this host cannot safely persist ignorable-marked audit events (its Session.append predates the marker, or its read path refuses plugin events), which would make sessions unresumable on stricter harness builds ??session-log audit is disabled; set allowUnmarkedAudit: true to opt back in, and repair existing logs with scripts/repair-session-logs.mjs (see https://github.com/PerryLink/dsh-permission-rules/issues/2)',
     )
   }
 
@@ -1248,7 +1246,7 @@ export class PermissionRulesRuntime {
    * [n]` shows the session's audit trail; `/rules test [flags] <tool>
    * <json>` dry-evaluates the rules against a hypothetical call (flags
    * override the workspace, host env, and agent identity). Command output
-   * stays in the UI — nothing here is injected into the model context.
+   * stays in the UI ??nothing here is injected into the model context.
    * @param invocation - the received command invocation.
    * @returns the command result shown to the user.
    */
@@ -1450,13 +1448,12 @@ export class PermissionRulesRuntime {
   }
 
   /**
-   * Validate deployment-level file references at mount — the earliest
+   * Validate deployment-level file references at mount ??the earliest
    * resolvable point. An absolute `rulesFile` or a configured
    * `fallbackPath` must exist and parse; a missing referent or a FILE-level
    * failure fails the mount loudly instead of silently degrading later. A
    * single bad RULE inside such a file no longer fails the mount (issue
-   * #49): it is disabled, reported, and the rest of the file stays active —
-   * otherwise one typo would take the whole plugin (and its protection)
+   * #49): it is disabled, reported, and the rest of the file stays active ??   * otherwise one typo would take the whole plugin (and its protection)
    * down before any session exists.
    * @throws when a mandated file is missing or unparseable as a document.
    */
@@ -1554,8 +1551,7 @@ export class PermissionRulesRuntime {
    * fallback that does not exist) are covered by candidate watchers on
    * their deepest existing ancestor directory, so a file created
    * mid-session is adopted without a manual `/rules reload`. With
-   * `searchUp`, only the immediate cwd-level candidate is watched —
-   * deeper ancestors are discovered on the next load.
+   * `searchUp`, only the immediate cwd-level candidate is watched ??   * deeper ancestors are discovered on the next load.
    */
   private reconcileWatch(cwd: string, sources: readonly string[]): void {
     for (const [watchedSource, entry] of this.watchers) {
@@ -1574,7 +1570,7 @@ export class PermissionRulesRuntime {
 
   /**
    * The rule-file paths a workspace COULD be served by: the project file
-   * (an absolute `rulesFile`, or `<cwd>/<rulesFile>` — the immediate level
+   * (an absolute `rulesFile`, or `<cwd>/<rulesFile>` ??the immediate level
    * only under `searchUp`) plus the configured fallback.
    */
   private candidateSources(cwd: string): string[] {
@@ -1595,7 +1591,7 @@ export class PermissionRulesRuntime {
    * Candidate watchers never recurse past the immediate children of that
    * ancestor: when the walk-up landed on the workspace root (the
    * candidate's parent chain is missing, e.g. no `.dsh/` directory),
-   * recursion would watch the entire workspace tree — issue #13 measured
+   * recursion would watch the entire workspace tree ??issue #13 measured
    * 245k inotify watches and multi-GiB RSS from exactly this path. The
    * watcher therefore runs with `depth: 0` plus `node_modules`/`.git`
    * ignores in that case, and the `addDir` handler upgrades the watch to
@@ -1739,7 +1735,7 @@ export class PermissionRulesRuntime {
   /**
    * Debounce watch events into one reload per stability window. A
    * candidate (directory) watcher only reloads a cwd once its expected
-   * file actually exists — unrelated events while the file is absent are
+   * file actually exists ??unrelated events while the file is absent are
    * dropped before any re-read.
    */
   private scheduleReload(source: string): void {
@@ -1810,7 +1806,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
     systemPrompt.context({
       name: 'network:policy',
       order: 115,
-      text: 'You are a helpful assistant. Network policy (permission-rules): shell commands reach the network only through a local policy proxy, and web tools are gated the same way — every target is allowed or blocked per the active rules and sandbox mode, and a blocked connection fails with a [network: …] message. Follow the denial messages and do not attempt to bypass the proxy.',
+      text: 'You are a helpful assistant. Network policy (permission-rules): shell commands reach the network only through a local policy proxy, and web tools are gated the same way ??every target is allowed or blocked per the active rules and sandbox mode, and a blocked connection fails with a [network: ?�] message. Follow the denial messages and do not attempt to bypass the proxy.',
     })
   })
   await ctx.plugin(PermissionRulesRemoteService, { runtime })
@@ -1821,12 +1817,12 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
  * plugin audit events, either because it predates the `ignorable`
  * envelope-marker surface or because its read path refuses out-of-vocabulary
  * event types even when marked:
- * - The released `0.1.0-rc.1`–`0.1.0-rc.7` lines silently drop the marker
+ * - The released `0.1.0-rc.1`?�`0.1.0-rc.7` lines silently drop the marker
  *   from `Session.append` options, so audit events written by those builds
  *   land unmarked and break resume on stricter hosts. `0.1.0-rc.8` and
  *   later stamp the marker. The `0.1.1-rc` line regressed the same way
- *   (verified on `0.1.1-rc.2` — the stamping fix exists only on harness
- *   master), so `0.1.1-rc.1`–`0.1.1-rc.7` are treated as unmarked too.
+ *   (verified on `0.1.1-rc.2` ??the stamping fix exists only on harness
+ *   master), so `0.1.1-rc.1`?�`0.1.1-rc.7` are treated as unmarked too.
  * - The `0.1.2-rc` line ships the alpha.5 surface: the third
  *   `Session.append` parameter is `SurfaceIntent` for surface event types
  *   only, so no rc build in the `0.1.2` minor stamps the marker either
@@ -1849,7 +1845,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
  *   `allowUnmarkedAudit: true` opts back in, and
  *   `scripts/repair-session-logs.mjs strip` removes already-written audit
  *   rows for hosts where the marker cannot help. On `0.1.2-alpha.2` the
- *   envelope field is restored for stored-log read compatibility only — its
+ *   envelope field is restored for stored-log read compatibility only ??its
  *   `Session.append` still cannot stamp the marker, so the gate behavior is
  *   unchanged.
  * - Every rc build in minor 2 and later is treated as unmarked too
@@ -1874,7 +1870,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
  *   Non-matching (later stable or unresolvable) versions are treated as
  *   possibly-marker-aware and verified by the append probe.
  * @param version - the installed peer version string.
- * @returns true for the known-unsafe rc.1–rc.7 lines of `0.1.0` and
+ * @returns true for the known-unsafe rc.1?�rc.7 lines of `0.1.0` and
  *   `0.1.1`, every rc and alpha build in minor 2 and later (`0.1.2-alpha`
  *   through `0.1.5-alpha`), and every `0.2` prerelease (the
  *   `0.2.1-alpha.1` line the host pins moved to).
@@ -1886,7 +1882,7 @@ export function isUnmarkedHostVersion(version: string): boolean {
   if (/^0\.1\.(?:[2-9]|[1-9]\d)-alpha[.-]\d+$/.test(v)) return true
   // The 0.2 line: `append` reads only `sourceEventSeqs`/`surfaceOp` and freezes
   // the envelope, so no prerelease of it can stamp `ignorable` either. The
-  // STABLE `0.2.x` release stays out of this branch deliberately — it is
+  // STABLE `0.2.x` release stays out of this branch deliberately ??it is
   // settled by the append probe, so a restored marker surface is adopted
   // without a new release here.
   return /^0\.2\.[0-9]+-(?:alpha|rc)[.-]\d+$/.test(v)
@@ -1913,7 +1909,7 @@ function agentCandidates(agent: ToolExecution['agent']): string[] {
 /**
  * Pull the next whitespace-delimited argument from a command tail,
  * honoring single/double quotes (with backslash escapes) so JSON blobs and
- * paths with spaces survive. The remainder is returned verbatim — the JSON
+ * paths with spaces survive. The remainder is returned verbatim ??the JSON
  * argument tail of `/rules test` is never re-tokenized.
  * @param text - the remaining command tail.
  * @returns the token plus the untouched remainder, or undefined when only
@@ -1936,4 +1932,22 @@ function nextToken(text: string): { token: string; rest: string } | undefined {
   let end = i
   while (end < text.length && !/\s/.test(text[end] as string)) end += 1
   return { token: text.slice(i, end), rest: text.slice(end) }
+}
+
+private extractToolArgs(exec: ToolExecution): string {
+  const args = exec.arguments ?? {}
+  const url = args.url ?? args.command ?? JSON.stringify(args).slice(0, 200)
+  return typeof url === 'string' ? url : JSON.stringify(url).slice(0, 200)
+}
+
+private getSessionTitle(exec: ToolExecution): string {
+  const session = exec.agent?.session
+  if (session?.header?.title) return session.header.title
+  try {
+    const titles = this.ctx.get('sessionTitle')
+    const title = titles?.get?.(session)?.title
+    return typeof title === 'string' ? title : ''
+  } catch {
+    return ''
+  }
 }
