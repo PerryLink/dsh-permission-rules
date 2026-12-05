@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CallId } from './call-id.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
-import { dispatchPreExecute, makeAgent, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
+import { createLiveSession, dispatchPreExecute, makeAgent, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
 
 const RULES = `
 rules:
@@ -342,7 +342,7 @@ rules:
       )
       expect(mainDecision).toEqual({ kind: 'ask', reason: '主代理写文件需要确认' })
       // A subagent child session is denied the shell outright.
-      const child = harness.ctx.sessions.create(SessionId('sub-child'), { meta: { cwd, origin: 'subagent' } })
+      const child = createLiveSession(harness.ctx, SessionId('sub-child'), { meta: { cwd, origin: 'subagent' } })
       const childAgent = makeAgent(child)
       const subDecision = await dispatchPreExecute(
         harness.ctx,
@@ -350,7 +350,7 @@ rules:
       )
       expect(subDecision).toEqual({ kind: 'deny', reason: '子代理不得运行 shell' })
       // A preset-composed top-level session also matches the subagent rule.
-      const preset = harness.ctx.sessions.create(SessionId('preset-child'), { meta: { cwd, agentPreset: 'coder' } })
+      const preset = createLiveSession(harness.ctx, SessionId('preset-child'), { meta: { cwd, agentPreset: 'coder' } })
       const presetAgent = makeAgent(preset)
       const presetDecision = await dispatchPreExecute(
         harness.ctx,

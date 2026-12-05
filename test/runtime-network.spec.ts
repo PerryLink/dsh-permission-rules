@@ -21,7 +21,7 @@ import { allowHostReason } from '../src/allow-host.ts'
 import { allowHostNotice, allowHostWorkspaces } from '../src/allow-host-notice.ts'
 import { parseRulesDocument } from '../src/rules.ts'
 import type { PermissionRulesRuntime } from '../src/runtime.ts'
-import { dispatchPreExecute, makeAgent, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
+import { createLiveSession, dispatchPreExecute, makeAgent, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
 import type { Harness } from './harness.ts'
 
 /** One local HTTP origin for the end-to-end adjudication cases. */
@@ -229,7 +229,7 @@ describe('session-less host-level connections (issue #18)', () => {
     try {
       const port = runtimeOf(harness).networkSnapshot().proxyPort
       expect((await proxyGet(port, `http://127.0.0.1:${upstream.port}/catalog.json`)).status).toBe(200)
-      const session = harness.ctx.sessions.create(SessionId('sessionless-other'), { meta: { cwd: otherWorkspace } })
+      const session = createLiveSession(harness.ctx, SessionId('sessionless-other'), { meta: { cwd: otherWorkspace } })
       await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: makeAgent(session) }))
       expect((await proxyGet(port, `http://127.0.0.1:${upstream.port}/catalog.json`)).status).toBe(403)
     } finally {
@@ -620,7 +620,7 @@ describe('settings-page allow-host action (issue #19 item 3)', () => {
     const harness = await mountPolicy({}, nearer)
     const runtime = runtimeOf(harness)
     const port = runtime.networkSnapshot().proxyPort
-    const session = harness.ctx.sessions.create(SessionId('allow-host-other'), { meta: { cwd: target } })
+    const session = createLiveSession(harness.ctx, SessionId('allow-host-other'), { meta: { cwd: target } })
     const other = makeAgent(session)
     try {
       await attributeShell(harness)

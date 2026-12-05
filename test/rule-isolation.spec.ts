@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { compileRulesText, parseRulesDocumentIsolated, RuleError } from '../src/rules.ts'
-import { dispatchPreExecute, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
+import { createLiveSession, dispatchPreExecute, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
 
 const GLOB = { patternMode: 'glob', maxRules: 256, maxGlobStars: 2, caseInsensitivePaths: false } as const
 
@@ -144,7 +144,7 @@ describe('runtime per-rule isolation', () => {
     const harness = await mountHarness({}, { cwd })
     const error = vi.spyOn(harness.ctx.logger, 'error').mockImplementation(() => undefined)
     try {
-      const session = harness.ctx.sessions.create(SessionId('startup-check'), { meta: { cwd } })
+      const session = createLiveSession(harness.ctx, SessionId('startup-check'), { meta: { cwd } })
       expect(session.id).toBe('startup-check')
       expect(error.mock.calls.some(([message]) => String(message).includes('STARTUP') && String(message).includes('1 rule(s)'))).toBe(true)
     } finally {

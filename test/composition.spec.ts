@@ -1,7 +1,8 @@
 /**
  * Real Loader composition suite (community five-layer model, layer 4): an
  * independent process mounts the Loader over a cordis.yml with the real
- * session/system-prompt/tools/commands service rows + the plugin row, proving
+ * session-store/session-data-persisted/session-projection/system-prompt/tools/
+ * tool-registry-native/commands service rows + the plugin row, proving
  * the BUILT entry loads under plain Node (A1) and that inject + config
  * resolution + the /rules command all work. Also carries the Schemastery
  * negative regression: an invalid config must fail loud for the expected
@@ -11,7 +12,7 @@
  */
 
 import { describe, expect, it, beforeAll, afterAll } from 'vitest'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -22,12 +23,19 @@ const runner = join(repositoryRoot, 'scripts', 'loader-runner.mjs')
 const builtEntry = join(repositoryRoot, 'lib', 'index.js')
 const builtUrl = pathToFileURL(builtEntry).href
 
-/** One cordis.yml: real service rows, then the plugin row with optional config. */
+/**
+ * One cordis.yml: real service rows in host order (session-store → session data
+ * → projections → system prompt → tools → native registry → commands), then
+ * the plugin row with optional config.
+ */
 function configFor(pluginRow: string, configLines: string[] = []): string {
   return [
-    "- name: '@deepseek-ai/dsh-session'",
+    "- name: '@deepseek-ai/dsh-session-store'",
+    "- name: '@deepseek-ai/dsh-session-data-persisted'",
+    "- name: '@deepseek-ai/dsh-session-projection'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-registry-native'",
     "- name: '@deepseek-ai/dsh-commands'",
     `- name: ${JSON.stringify(pluginRow)}`,
     ...(configLines.length > 0 ? ['  config:', ...configLines.map(line => `    ${line}`)] : []),
@@ -48,17 +56,32 @@ function runRunner(configPath: string) {
 
 const temporaryRoot = mkdtempSync(join(tmpdir(), 'dsh-permission-rules-loader-'))
 
-beforeAll(() => {
-  const build = spawnSync('pnpm', ['run', 'build'], {
-    cwd: repositoryRoot,
-    encoding: 'utf8',
-    env: { ...process.env },
-    shell: process.platform === 'win32',
-    timeout: 120_000,
+/**
+ * Build the entry asynchronously. A synchronous spawn blocks the worker's
+ * event loop for the whole tsc declaration pass, which trips vitest's RPC
+ * "onTaskUpdate" timeout on a loaded machine; await keeps the channel live.
+ */
+function buildEntry(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile('pnpm', ['run', 'build'], {
+      cwd: repositoryRoot,
+      encoding: 'utf8',
+      env: { ...process.env },
+      shell: process.platform === 'win32',
+      timeout: 120_000,
+      maxBuffer: 10 * 1024 * 1024,
+    }, (error, stdout, stderr) => {
+      if (error === null) {
+        resolve()
+        return
+      }
+      reject(new Error(`build failed (${String(error.code ?? error.signal)}):\n${stdout}\n${stderr}`))
+    })
   })
-  if (build.status !== 0) {
-    throw new Error(`build failed (${String(build.status)}):\n${build.stdout}\n${build.stderr}`)
-  }
+}
+
+beforeAll(async () => {
+  await buildEntry()
 }, 120_000)
 
 afterAll(() => {

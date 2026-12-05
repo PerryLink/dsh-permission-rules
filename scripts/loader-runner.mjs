@@ -1,8 +1,9 @@
 // scripts/loader-runner.mjs — real Loader composition runner for
 // dsh-permission-rules (community five-layer model, layer 4). An independent
 // process boots a real Context, mounts the vendored Loader with the Include
-// builtin, reads the given cordis.yml (session + system-prompt + tools +
-// commands service rows, then the plugin row), and asserts the plugin's
+// builtin, reads the given cordis.yml (session-store + session-data-persisted +
+// session-projection + system-prompt + tools + tool-registry-native + commands
+// service rows, then the plugin row), and asserts the plugin's
 // contributions through the authoritative registries plus one real behavior:
 // the /rules command over an empty workspace. This proves the built entry
 // loads under plain Node (A1) and that inject + config resolution worked.
@@ -14,7 +15,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -29,6 +31,26 @@ if (configArgument === undefined) {
 
 const configPath = resolve(configArgument)
 const configRequire = createRequire(resolve(import.meta.dirname, '../package.json'))
+
+/**
+ * The 0.2.3 replacement for the removed synchronous `ctx.sessions.create`:
+ * array-backed data handed straight to `ctx.sessions.prepare`, then entered
+ * and announced under an effect (no persistence provider needed).
+ * @param {any} ctx - context with the SessionStore plugin mounted.
+ * @param {import('@deepseek-ai/dsh-session').SessionId} id - explicit Session identity.
+ * @param {{ header?: any, meta?: any, seed?: readonly any[], inheritedEventCount?: any }} [options] - header/seed options.
+ * @returns {any} the entered Session.
+ */
+function createLiveSession(ctx, id, options = {}) {
+  const header = options.header ?? buildSessionHeader(id, options.meta)
+  const data = new ArraySessionData(checkSessionLog(id, header, options.seed, options.inheritedEventCount, 'snapshot'))
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  ctx.effect(function* () {
+    yield ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+  }, 'loader-runner: createLiveSession')
+  return session
+}
 
 const ctx = new Context()
 
@@ -79,7 +101,7 @@ try {
 
   // An empty workspace (no rules file) drives a deterministic /rules listing.
   const cwd = mkdtempSync(join(tmpdir(), 'dsh-permission-rules-runner-'))
-  const session = ctx.sessions.create(SessionId('dsh-permission-rules-loader-runner'), { meta: { cwd } })
+  const session = createLiveSession(ctx, SessionId('dsh-permission-rules-loader-runner'), { meta: { cwd } })
   const agent = /** @type {any} */ ({
     id: session.id,
     options: {},

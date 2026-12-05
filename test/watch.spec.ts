@@ -10,7 +10,7 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { dispatchPreExecute, makeAgent, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
+import { createLiveSession, dispatchPreExecute, makeAgent, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
 import type { PermissionRulesRuntime } from '../src/runtime.ts'
 import { isDvrfsPath, isWslKernel } from '../src/runtime.ts'
 
@@ -337,7 +337,7 @@ describe('rule-file watching', () => {
     const cwd = workspaceWithRules()
     const harness = await mountHarness({ watch: true }, { cwd })
     const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
-    const session2 = harness.ctx.sessions.create(SessionId('same-ws'), { meta: { cwd: `${cwd}/./` } })
+    const session2 = createLiveSession(harness.ctx, SessionId('same-ws'), { meta: { cwd: `${cwd}/./` } })
     const agent2 = makeAgent(session2)
     try {
       await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
@@ -382,9 +382,9 @@ describe('rule-file watching', () => {
     const cwd2 = workspaceWithRules()
     const cwd3 = workspaceWithRules()
     const harness = await mountHarness({ watch: true, maxCachedWorkspaces: 2 }, { cwd: cwd1 })
-    const session1 = harness.ctx.sessions.create(SessionId('lru-1'), { meta: { cwd: cwd1 } })
-    const session2 = harness.ctx.sessions.create(SessionId('lru-2'), { meta: { cwd: cwd2 } })
-    const session3 = harness.ctx.sessions.create(SessionId('lru-3'), { meta: { cwd: cwd3 } })
+    const session1 = createLiveSession(harness.ctx, SessionId('lru-1'), { meta: { cwd: cwd1 } })
+    const session2 = createLiveSession(harness.ctx, SessionId('lru-2'), { meta: { cwd: cwd2 } })
+    const session3 = createLiveSession(harness.ctx, SessionId('lru-3'), { meta: { cwd: cwd3 } })
     const agent1 = makeAgent(session1)
     const agent2 = makeAgent(session2)
     const agent3 = makeAgent(session3)

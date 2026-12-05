@@ -13,15 +13,16 @@ import { resolve as resolvePath } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Commands from '@deepseek-ai/dsh-commands'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import { resolveConfig } from '../src/config.ts'
-import { makeAgent, removeWorkspace, tempWorkspace } from './harness.ts'
+import { createLiveSession, makeAgent, removeWorkspace, tempWorkspace } from './harness.ts'
 
 async function mount(config: Record<string, unknown> = {}) {
   const cwd = tempWorkspace()
   const ctx = new Context()
   await ctx.plugin(SessionStore)
-  const session = ctx.sessions.create(SessionId('dsh-permission-rules-lifecycle'), { meta: { cwd } })
+  const session = createLiveSession(ctx, SessionId('dsh-permission-rules-lifecycle'), { meta: { cwd } })
   session.append('turn/start', { turn: 1 })
   ctx.provide('tools', { get: () => undefined, restrict: () => () => undefined } as never)
   await ctx.plugin(Commands)

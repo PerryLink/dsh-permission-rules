@@ -1,6 +1,6 @@
 /**
  * Shared test harness: real Cordis Context + real Session/Commands/
- * SessionProjectionRegistry/ApprovalService from the pinned `0.2.2-rc.1` dev
+ * SessionProjectionRegistry/ApprovalService from the pinned `0.2.3-alpha.4` dev
  * peers, scripted subagent/tools mocks for the dsh-auto-review integration,
  * and a minimal fake Agent.
  * @module dsh-permission-rules/test/harness
@@ -15,9 +15,11 @@ import Commands from '@deepseek-ai/dsh-commands'
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import { CallId } from './call-id.ts'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader, SessionHeaderMeta, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SubagentRun, SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -117,6 +119,38 @@ export function removeWorkspace(dir: string): void {
   rmSync(dir, { recursive: true, force: true })
 }
 
+/** Inputs of {@link createLiveSession}; mirrors the removed `ctx.sessions.create` options. */
+export interface LiveSessionOptions {
+  /** Complete header; defaults to `buildSessionHeader(id, meta)`. */
+  readonly header?: SessionHeader
+  /** Metadata folded into the default header. */
+  readonly meta?: SessionHeaderMeta
+  /** Seed events for a new log. */
+  readonly seed?: readonly SessionEvent[]
+  /** Exact inherited prefix length for a seeded log. */
+  readonly inheritedEventCount?: SessionLogOffset
+}
+
+/**
+ * Create, enter, and announce a live Session without a persistence provider,
+ * the T (0.2.3) replacement for the removed synchronous `ctx.sessions.create`.
+ * The store owns the Session; the array-backed data needs no close.
+ * @param ctx - context with the SessionStore plugin mounted.
+ * @param id - explicit Session identity (the old API could auto-generate one).
+ * @param options - header override, metadata, seed, and inherited cut.
+ * @returns the entered Session, already announced to `session/created` listeners.
+ */
+export function createLiveSession(ctx: Context, id: SessionId, options: LiveSessionOptions = {}): Session {
+  const header = options.header ?? buildSessionHeader(id, options.meta)
+  const data = new ArraySessionData(checkSessionLog(id, header, options.seed, options.inheritedEventCount, 'snapshot'))
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  ctx.effect(function* () {
+    yield ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+  }, 'test: createLiveSession')
+  return session
+}
+
 /** Everything a mounted harness hands back to a test. */
 export interface Harness {
   readonly ctx: Context
@@ -151,7 +185,7 @@ export async function mountHarness(
   // unpublished. This mirrors the host composition order: session →
   // session-projection → approval.
   await ctx.plugin(SessionProjectionRegistry)
-  const session = ctx.sessions.create(SessionId('harness-session'), { meta: { cwd } })
+  const session = createLiveSession(ctx, SessionId('harness-session'), { meta: { cwd } })
   session.append('turn/start', { turn: 1 })
   if (options.approval === true) await ctx.plugin(ApprovalService, {})
   const subagents = makeSubagents(options.reviewer ?? (() => ({ decision: 'allow', reason: 'looks safe' })))
