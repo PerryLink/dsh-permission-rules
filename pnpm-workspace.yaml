@@ -9,7 +9,7 @@ allowBuilds:
 # The pinned `@deepseek-ai/*` rc.2 family is published inside the registry's
 # minimum-release-age window; exclude the whole scope so installs resolve.
 minimumReleaseAgeExclude:
-  - '@deepseek-ai/*'
+  - '@deepseek-ai/* || 0.2.3-alpha.4'
 verifyDepsBeforeRun: false
 # The 0.1.2-alpha host line declares transitive ranges like
 # `@deepseek-ai/dsh-sandbox@>=0.1.2 <0.2.0-0` that only prereleases satisfy,

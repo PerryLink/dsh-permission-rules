@@ -358,6 +358,10 @@
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-05
+
+- Compatibility: declare DeepSeek Harness 0.2.3-alpha.4 support (>=0.2.3-0 <0.3.0-0 in engines.dsh and every @deepseek-ai/dsh-* peer range) and refresh README verification stamps.
+
 ## v0.8.6 - 2026-11-23
 
 ### Changed
