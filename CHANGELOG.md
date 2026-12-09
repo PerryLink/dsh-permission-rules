@@ -373,7 +373,7 @@
 
 - **Path matching could be bypassed with `..` and symlinks (security).** `normalizeWorkspacePath` now collapses `.`/`..` lexically and drops every candidate whose collapsed form lies outside the workspace — including a relative `../shared/x`, which previously stayed matchable as-is. `matchPaths` additionally resolves each existing candidate through `fs.realpathSync.native` (try/catch; one probe per candidate per evaluation; the deepest existing ancestor is resolved and the missing tail re-appended for not-yet-created `write`/`edit` targets) and tests the real spelling too, dropping it when it leaves the workspace. So `paths: ["secrets/**"]` now denies `read({path: "sub/../secrets/key"})` and `read({path: "link/key"})` with `link -> secrets`, and a failed probe falls back to the lexical path. Matching is still a pre-execute check: the filesystem can change between the decision and the actual I/O (TOCTOU), and paths outside the workspace are not addressable by `paths` rules.
 
-## [0.8.9] - 2026-12-05
+## v0.8.9 - 2026-12-05
 
 - Compatibility: declare DeepSeek Harness 0.2.3-alpha.4 support (>=0.2.3-0 <0.3.0-0 in engines.dsh and every @deepseek-ai/dsh-* peer range) and refresh README verification stamps.
 
