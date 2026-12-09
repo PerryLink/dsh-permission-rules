@@ -1,13 +1,16 @@
 /**
- * The pure rule vocabulary: parsing a `.dsh/rules.yaml` document into a
+ * The rule vocabulary: parsing a `.dsh/rules.yaml` document into a
  * validated {@link RulesFileDoc}, compiling patterns, and first-match
- * evaluation. Every function here is pure — no filesystem, clock, or
- * process state — so the parser, the matcher, and the failure modes are all
- * unit-testable and replayable.
+ * evaluation. Parsing and compilation are pure and replayable; path
+ * matching is the one filesystem-aware step — it resolves existing
+ * candidates through the OS (`realpathSync.native`, try/catch) so a
+ * symlink cannot smuggle a protected path past the patterns, falling back
+ * to the lexical path whenever the target cannot be resolved.
  * @module dsh-permission-rules/rules
  */
 
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { parse } from 'yaml'
 import { compileGlob, compilePatternRegex } from './glob.ts'
 import { decomposeShellCommand } from './shell.ts'
@@ -567,6 +570,7 @@ export function matchRules(
   context: MatchContext = {},
 ): RuleHit | undefined {
   const argRecord = isRecord(args) ? args : undefined
+  const pathCache: PathMatchCache = { realRoot: undefined, realRootResolved: false, realCandidates: new Map() }
   for (const rule of ruleset.rules) {
     if (!rule.enabled) continue
     if (!matchTools(rule, toolName)) continue
@@ -575,7 +579,7 @@ export function matchRules(
     if (rule.params.size > 0 && (argRecord === undefined || !matchParams(rule, argRecord))) continue
     if (rule.absent.length > 0 && !matchAbsent(rule, argRecord)) continue
     if (rule.argv !== undefined && (argRecord === undefined || !matchArgv(rule, argRecord))) continue
-    if (rule.paths.length > 0 && (argRecord === undefined || !matchPaths(rule, argRecord, cwd, ruleset.caseInsensitivePaths))) continue
+    if (rule.paths.length > 0 && (argRecord === undefined || !matchPaths(rule, argRecord, cwd, ruleset.caseInsensitivePaths, pathCache))) continue
     if (rule.network !== undefined && (argRecord === undefined || !matchNetwork(rule, argRecord))) continue
     return { ruleIndex: rule.index, rule }
   }
@@ -790,13 +794,46 @@ export function matchWhen(rule: CompiledRule, context: MatchContext): boolean {
   return true
 }
 
-/** Whether a rule's paths dimension holds: at least one candidate matches one pattern. */
-function matchPaths(rule: CompiledRule, args: Record<string, unknown>, cwd: string, caseInsensitive: boolean): boolean {
-  const candidates = extractPathCandidates(args)
-    .map(candidate => normalizeWorkspacePath(cwd, candidate, caseInsensitive))
-    .filter((candidate): candidate is string => candidate.length > 0)
+/** Per-`matchRules` memo for the realpath probe: one root resolution, one probe per distinct candidate. */
+interface PathMatchCache {
+  realRoot: string | undefined
+  realRootResolved: boolean
+  /** Raw candidate → workspace-relative real path, `''` when it does not resolve in-root. */
+  readonly realCandidates: Map<string, string>
+}
+
+/**
+ * Whether a rule's paths dimension holds: at least one candidate matches one
+ * pattern. Every candidate is tested in its lexical form first; only when
+ * that misses is the same argument resolved through the filesystem and
+ * tested again, so a symlinked directory or a `sub/../` spelling cannot
+ * reach a protected target that the literal spelling does not name. The
+ * realpath probe is skipped entirely when the workspace root itself cannot
+ * be resolved (a synthetic cwd in `/rules test`, a deleted workspace), and
+ * a probe failure is not an error — the lexical result stands.
+ * @param cache - per-evaluation memo so several path rules share one root
+ *   probe and one realpath probe per distinct candidate.
+ */
+function matchPaths(rule: CompiledRule, args: Record<string, unknown>, cwd: string, caseInsensitive: boolean, cache: PathMatchCache): boolean {
+  const candidates = [...new Set(extractPathCandidates(args))]
   if (candidates.length === 0) return false
-  return candidates.some(candidate => rule.paths.some(regex => regex.test(candidate)))
+  const matches = (candidate: string): boolean => rule.paths.some(regex => regex.test(candidate))
+  for (const candidate of candidates) {
+    const lexical = normalizeWorkspacePath(cwd, candidate, caseInsensitive)
+    if (lexical.length > 0 && matches(lexical)) return true
+    if (!cache.realRootResolved) {
+      cache.realRoot = realRootOf(cwd)
+      cache.realRootResolved = true
+    }
+    if (cache.realRoot === undefined) continue
+    let real = cache.realCandidates.get(candidate)
+    if (real === undefined) {
+      real = realRelativePath(cwd, candidate, cache.realRoot, caseInsensitive) ?? ''
+      cache.realCandidates.set(candidate, real)
+    }
+    if (real.length > 0 && real !== lexical && matches(real)) return true
+  }
+  return false
 }
 
 /** Tool-name patterns are always globs (a tool name is not a path). */
@@ -1486,54 +1523,204 @@ function parsePortNumber(text: string): number | undefined {
   return port <= 65535 ? port : undefined
 }
 
+/** One path split into its absolute prefix and `/`-separated segments. */
+interface ParsedPath {
+  /** `/`, `//` (UNC), a Windows drive (`D:`), or `''` for a relative path. */
+  readonly prefix: string
+  readonly segments: readonly string[]
+}
+
+/** A Windows drive prefix (only at the start, and only when followed by `/` or the end). */
+const DRIVE_PREFIX = /^([A-Za-z]):(?=\/|$)/
+
 /**
- * Normalize one candidate path against the workspace root: separators
- * become `/`, `./` prefixes drop, and in-root paths become workspace
- * relative. Candidates OUTSIDE the root (absolute or drive-prefixed
- * elsewhere) yield `''` — path patterns address workspace-relative paths
- * only; a still-relative `../…` input is kept so explicit out-of-root
- * globs like `../shared/**` can address it. When `caseInsensitive` is set
- * (Windows default), the drive and root-prefix comparisons ignore ASCII
- * case, matching the case-insensitive filesystem.
+ * How many not-yet-existing trailing segments the realpath fallback walks
+ * upward. A write target such as `link/new` has no resolvable leaf, but the
+ * directory it lands in does; the bound keeps a pathological argument from
+ * turning one match into an unbounded syscall loop.
+ */
+const MAX_REALPATH_TAIL = 8
+
+/** Split one posix-spelled path into its prefix and raw (uncollapsed) segments. */
+function splitPath(path: string): ParsedPath {
+  const drive = DRIVE_PREFIX.exec(path)
+  if (drive !== null) {
+    return { prefix: `${(drive[1] ?? '').toUpperCase()}:`, segments: path.slice(2).split('/') }
+  }
+  if (path.startsWith('//')) return { prefix: '//', segments: path.slice(2).split('/') }
+  if (path.startsWith('/')) return { prefix: '/', segments: path.slice(1).split('/') }
+  return { prefix: '', segments: path.split('/') }
+}
+
+/** Resolve `.` and `..` segments; a `..` above the filesystem/drive root is clamped away. */
+function collapseSegments(segments: readonly string[]): string[] {
+  const collapsed: string[] = []
+  for (const segment of segments) {
+    if (segment.length === 0 || segment === '.') continue
+    if (segment === '..') {
+      collapsed.pop()
+      continue
+    }
+    collapsed.push(segment)
+  }
+  return collapsed
+}
+
+/** Parse an ABSOLUTE path (posix, UNC, or drive); undefined for a relative one. */
+function parseAbsolute(path: string): ParsedPath | undefined {
+  const parsed = splitPath(path)
+  if (parsed.prefix.length === 0) return undefined
+  return { prefix: parsed.prefix, segments: collapseSegments(parsed.segments) }
+}
+
+/**
+ * Resolve one raw candidate against a root, collapsing `.`/`..` all the way
+ * to the filesystem root. A relative `..` is therefore allowed to climb
+ * ABOVE the workspace and come back — `../<host-basename>/secrets` names the
+ * same file as `secrets` and must normalize to it, or it would be a trivial
+ * bypass of every path pattern. Whether the result is still inside the
+ * workspace is decided afterwards by {@link normalizeWorkspacePath}.
+ */
+function resolveAgainst(root: ParsedPath, raw: string): ParsedPath {
+  const parsed = splitPath(raw)
+  if (parsed.prefix.length > 0) {
+    // POSIX treats any run of leading slashes as one root; only Windows
+    // gives `//server/share` UNC meaning. A posix root therefore reads a
+    // `//ws/...` candidate as `/ws/...` instead of dropping it.
+    const prefix = parsed.prefix === '//' && root.prefix === '/' ? '/' : parsed.prefix
+    return { prefix, segments: collapseSegments(parsed.segments) }
+  }
+  return { prefix: root.prefix, segments: collapseSegments([...root.segments, ...parsed.segments]) }
+}
+
+/** Whether two absolute prefixes name the same namespace (drive letters ignore ASCII case). */
+function samePrefix(left: string, right: string): boolean {
+  if (left.endsWith(':') && right.endsWith(':')) return left.toLowerCase() === right.toLowerCase()
+  return left === right
+}
+
+/** Render one parsed path back to a host path with posix separators. */
+function renderPath(path: ParsedPath): string {
+  if (path.prefix === '/' || path.prefix === '//') return `${path.prefix}${path.segments.join('/')}`
+  return `${path.prefix}/${path.segments.join('/')}`
+}
+
+/**
+ * Normalize one candidate path against the workspace root: separators become
+ * `/`, `.` and `..` collapse, and in-root paths become workspace-relative.
+ * A candidate whose collapsed result is OUTSIDE the root — absolute or
+ * relative, including `../shared/x` — yields `''`: path patterns address
+ * workspace-relative paths only, and a still-relative `../…` can no longer
+ * name a file outside the workspace. When `caseInsensitive` is set (Windows
+ * default), root-segment and drive-letter comparisons ignore ASCII case,
+ * matching the case-insensitive filesystem; the returned relative part keeps
+ * the candidate's own spelling, so a stricter `patternMode` still sees it.
  * @param cwd - the session's absolute workspace root (any separator).
  * @param candidate - the raw candidate path.
- * @param caseInsensitive - compare root prefixes without ASCII case.
+ * @param caseInsensitive - compare root segments without ASCII case.
  * @returns the workspace-relative posix path, or `''` to drop the candidate.
  */
 export function normalizeWorkspacePath(cwd: string, candidate: string, caseInsensitive = false): string {
-  const root = toPosix(cwd).replace(/\/+$/, '')
+  const root = parseAbsolute(toPosix(cwd))
   const raw = toPosix(candidate)
-  if (raw.length === 0) return ''
-  let path = raw
-  while (path.startsWith('./')) path = path.slice(2)
-  if (/^[A-Za-z]:\//.test(path)) {
-    // Windows drive path: relative only when on the root's own drive.
-    if (!/^[A-Za-z]:\//.test(root)) return ''
-    if (path.slice(0, 2).toLowerCase() !== root.slice(0, 2).toLowerCase()) return ''
-    return relFromRoot(root, path, path.slice(2), root.slice(2), caseInsensitive)
+  if (root === undefined || raw.length === 0) return ''
+  const resolved = resolveAgainst(root, raw)
+  if (!samePrefix(root.prefix, resolved.prefix)) return ''
+  // Equal length is the workspace root itself — a directory, not a path
+  // inside it — and anything shorter is a parent; both are dropped.
+  if (resolved.segments.length <= root.segments.length) return ''
+  for (let index = 0; index < root.segments.length; index += 1) {
+    const rootSegment = root.segments[index] ?? ''
+    const candidateSegment = resolved.segments[index] ?? ''
+    if (caseInsensitive ? rootSegment.toLowerCase() !== candidateSegment.toLowerCase() : rootSegment !== candidateSegment) return ''
   }
-  if (path.startsWith('/')) {
-    // Absolute posix path: relative when inside the root, dropped otherwise.
-    return relFromRoot(root, path, path, root, caseInsensitive)
-  }
-  return path
-}
-
-/** Strip a common root prefix from one absolute path, else drop the path. */
-function relFromRoot(root: string, path: string, rest: string, rootRest: string, caseInsensitive: boolean): string {
-  const restLower = caseInsensitive ? rest.toLowerCase() : rest
-  const rootRestLower = caseInsensitive ? rootRest.toLowerCase() : rootRest
-  if (rootRestLower.length === 0) return rest.slice(1)
-  // A candidate equal to the root itself — modulo case only when the
-  // comparison is case-insensitive — is the workspace root, not a relative
-  // path inside it, and is dropped explicitly.
-  if (path === root || (caseInsensitive && path.toLowerCase() === root.toLowerCase())) return ''
-  return restLower.startsWith(`${rootRestLower}/`) ? rest.slice(rootRest.length + 1) : ''
+  return resolved.segments.slice(root.segments.length).join('/')
 }
 
 /** Convert a path to posix separators. */
 function toPosix(path: string): string {
   return path.replaceAll('\\', '/')
+}
+
+/**
+ * Whether one parsed path can be handed to the RUNNING host's filesystem.
+ * On Windows a leading `/` is rooted on the process's current drive (not a
+ * different namespace), so the realpath probe — never the lexical matcher —
+ * decides whether it names the workspace; a drive or UNC prefix is absolute
+ * only there. On POSIX only `/` is.
+ */
+function isHostAbsolute(path: ParsedPath): boolean {
+  if (path.prefix === '/') return true
+  return process.platform === 'win32' && (path.prefix === '//' || path.prefix.endsWith(':'))
+}
+
+/** Resolve one host path through the OS; `undefined` when it cannot be resolved (never throws). */
+function realpathOf(path: string): string | undefined {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return undefined
+  }
+}
+
+/** Strip a Windows `\\?\` / `\\?\UNC\` namespace prefix from a realpath result. */
+function stripWindowsNamespace(path: string): string {
+  if (path.startsWith('//?/UNC/') || path.startsWith('//?/unc/')) return `//${path.slice(8)}`
+  if (path.startsWith('//?/') || path.startsWith('//./')) return path.slice(4)
+  return path
+}
+
+/**
+ * Resolve the deepest existing ancestor of one host path and re-append the
+ * missing tail lexically. A not-yet-created write target (`link/new` where
+ * `link` is a symlink to `secrets`) has no resolvable leaf, yet the write
+ * lands in the resolved directory; probing only the full path would leave
+ * that symlink bypass open for writes and edits.
+ */
+function realpathOfDeepest(path: string): string | undefined {
+  const direct = realpathOf(path)
+  if (direct !== undefined) return direct
+  const parsed = parseAbsolute(toPosix(path))
+  if (parsed === undefined) return undefined
+  const tail: string[] = []
+  const segments = [...parsed.segments]
+  for (let depth = 0; depth < MAX_REALPATH_TAIL; depth += 1) {
+    const leaf = segments.pop()
+    if (leaf === undefined) return undefined
+    tail.unshift(leaf)
+    const real = realpathOf(renderPath({ prefix: parsed.prefix, segments }))
+    if (real !== undefined) return `${real.replace(/[\\/]+$/, '')}/${tail.join('/')}`
+  }
+  return undefined
+}
+
+/** The workspace root's real path, or undefined when the root itself cannot be resolved. */
+function realRootOf(cwd: string): string | undefined {
+  const root = parseAbsolute(toPosix(cwd))
+  if (root === undefined || !isHostAbsolute(root)) return undefined
+  const real = realpathOf(renderPath(root))
+  return real === undefined ? undefined : stripWindowsNamespace(toPosix(real))
+}
+
+/**
+ * One candidate's real path, expressed workspace-relative; `undefined` when
+ * it cannot be resolved or resolves outside the workspace. The lexical
+ * candidate is still tested separately, so this only ever ADDS a stricter
+ * reading of the same argument.
+ * @param cwd - the session's absolute workspace root.
+ * @param candidate - the raw candidate path.
+ * @param realRoot - the workspace root's resolved path.
+ * @param caseInsensitive - compare root segments without ASCII case.
+ */
+function realRelativePath(cwd: string, candidate: string, realRoot: string, caseInsensitive: boolean): string | undefined {
+  const root = parseAbsolute(toPosix(cwd))
+  if (root === undefined) return undefined
+  const absolute = resolveAgainst(root, toPosix(candidate))
+  if (!isHostAbsolute(absolute)) return undefined
+  const real = realpathOfDeepest(renderPath(absolute))
+  if (real === undefined) return undefined
+  const normalized = normalizeWorkspacePath(realRoot, stripWindowsNamespace(toPosix(real)), caseInsensitive)
+  return normalized.length > 0 ? normalized : undefined
 }
 
 /** Collect scalar candidate strings from one param value, recursing into arrays and objects. */

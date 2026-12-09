@@ -26,13 +26,22 @@ rules:        # 规则列表，按书写顺序求值；可以省略或为空
 | `tools` | `string[]` | 工具名 glob（始终 glob 解释，与 `patternMode` 无关）。空/缺省 = 不限制。支持 `mcp__*` 等前缀匹配。 |
 | `agents` | `string[]` | 调用方代理身份选择器 glob，匹配会话头推导出的候选：`main`（顶层会话）、`subagent`（子代理会话）、`preset:<name>`（由预设组合的代理）。**任一选择器命中任一候选**即满足该维度；空/缺省 = 不限制。身份未知（无候选）永不命中——面向代理的规则按失败关闭（fail closed）处理。 |
 | `params` | `Record<string, string \| number \| boolean \| (…)[]>` | 参数键 → 模式（或模式列表）。**列出的每个键都必须存在且命中**（AND）；缺省 = 不限制。标量值按字符串匹配（数字/布尔字符串化）；数组任一元素命中即可；嵌套对象贡献其标量叶子（深度上限 8）。`!` 前缀为否定：值必须**不**命中该模式；只含否定的键在键存在且全部否定未命中时命中（YAML 里请给 `!` 模式加引号：`"!git*"`）。params 模式中 `/` 是普通字符，`*` 可跨 `/`。 |
-| `paths` | `string[]` | 工作区相对路径模式，任一候选命中任一模式即可。候选来自参数中下列键的值（**任意嵌套深度**、深度上限）：`path` `paths` `file` `files` `file_path` `dir` `directory` `directories` `cwd` `workspace` `root` `target` `targets` `output`。工作区外的绝对候选被丢弃；相对 `../` 形式保留，可显式匹配工作区外。路径模式中 `*` 不跨 `/`，`**` 跨任意深度（含零层）。`caseInsensitivePaths` 开启时（Windows 默认）根比较与模式匹配忽略 ASCII 大小写。 |
+| `paths` | `string[]` | 工作区相对路径模式，任一候选命中任一模式即可。候选来自参数中下列键的值（**任意嵌套深度**、深度上限）：`path` `paths` `file` `files` `file_path` `dir` `directory` `directories` `cwd` `workspace` `root` `target` `targets` `output`。候选先做词法归一化并解析符号链接；落在工作区外的候选一律丢弃（`paths` 只寻址工作区内的路径），细节见下文「路径归一化与符号链接」。路径模式中 `*` 不跨 `/`，`**` 跨任意深度（含零层）。`caseInsensitivePaths` 开启时（Windows 默认）根比较与模式匹配忽略 ASCII 大小写。 |
 | `absent` | `string[]` | 必须**缺席**的参数键；**每个列出的键都必须缺失**（非对象参数天然满足）。 |
 | `when` | `{ env, platform }` | 宿主条件：`env` 为环境变量名 → 模式（**每个列出的变量都必须存在且命中**）；`platform` 为任一命中即可的封闭列表（`aix` `android` `darwin` `freebsd` `linux` `openbsd` `sunos` `win32`）。 |
 | `argv` | `{ command, args, anyArg, pipeline }` | shell 命令分解作用域：命中携带命令字符串参数（`command`/`cmd`/`script`/`command_line`/`commandLine`）且其词法分解命中每个列出字段的调用。`command` 命中任一简单命令的命令词；`pipeline` 命中用 `|` 连接的命令词序列；`args` 要求每个模式都命中某 token；`anyArg` 要求某 token 命中某模式（两者均支持 `!` 否定）。参数 token 含重定向目标。详见下一节。 |
 | `network` | `{ domains, ips, ports, schemes }` | 网络作用域（网络规则）：调用必须携带命中每个列出维度的 URL 候选。`domains`（无通配符时包含子域）、`ips`（字面量/glob/CIDR）、`ports`（`*`、单端口或区间）、`schemes`（`http`/`https`）。详见下一节。 |
 
 所有维度为 AND：一条规则只有在它的**每个非空维度都命中**时才命中。规则按顺序求值，**首条命中生效**；无命中 = 透传。
+
+## 路径归一化与符号链接
+
+`paths` 的候选在匹配前做两步处理：
+
+1. **词法归一化**：分隔符统一为 `/`；`.` 与 `..` 按路径语义折叠（`sub/../secrets/key` → `secrets/key`）；绝对路径先折叠再裁掉工作区根前缀。折叠后落在工作区外的候选——绝对路径，或 `../shared/x` 这类相对写法——一律丢弃：`paths` 只寻址工作区内的路径，不能用来显式匹配工作区外。根前缀比较在 `caseInsensitivePaths` 开启时忽略 ASCII 大小写；Windows 盘符比较始终忽略大小写。
+2. **符号链接解析**：对真实存在的候选调用操作系统 realpath（`fs.realpathSync.native`，失败不抛），把解析出的真实路径也作为候选参与同一组模式；真实路径落在工作区外时丢弃该候选。路径尚不存在时（典型是 `write`/`edit` 的新建目标），解析其**最深的已存在祖先**再拼回缺失的尾部，因此 `link/new`（`link -> secrets`）同样命中 `secrets/**`；祖先完全无法解析时只保留词法结果。解析失败不是错误，也绝不丢弃词法候选。
+
+因此 `secrets/**` 既命中 `secrets/key`，也命中 `sub/../secrets/key` 与 `link/key`（`link -> secrets`）；而 `../outside/key` 不命中任何工作区规则——需要拦截工作区外的路径时 `paths` 不适用，请配合宿主沙箱或其它门禁。匹配发生在 `tools/pre-execute` 时点：从判定到工具真正读写之间文件系统仍可能变化（TOCTOU），本插件是策略层而不是内核级沙箱——需要强保证时请配合宿主沙箱。
 
 ## network 维度
 

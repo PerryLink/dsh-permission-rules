@@ -5,7 +5,7 @@
  * @module dsh-permission-rules/test/dispatch.spec
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { CallId } from './call-id.ts'
@@ -63,6 +63,24 @@ describe('tools/pre-execute dispatch', () => {
         reason: '禁止 push 到受保护路径',
       })
       expect(audit.at(-1)?.source).toContain('rules.yaml')
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('denies .. and symlink spellings that reach a protected path', async () => {
+    const cwd = tempWorkspace()
+    mkdirSync(join(cwd, '.dsh'), { recursive: true })
+    mkdirSync(join(cwd, 'secrets'))
+    writeFileSync(join(cwd, 'secrets', 'key'), 'x')
+    symlinkSync(join(cwd, 'secrets'), join(cwd, 'link'), 'junction')
+    writeFileSync(join(cwd, '.dsh', 'rules.yaml'), 'rules:\n  - match: { paths: ["secrets/**"] }\n    action: deny\n    reason: protected paths\n', 'utf8')
+    const harness = await mountHarness({}, { cwd })
+    try {
+      for (const path of ['sub/../secrets/key', 'link/key']) {
+        const decision = await dispatchPreExecute(harness.ctx, makeExec({ name: 'read', arguments: { path }, agent: harness.agent }))
+        expect(decision).toEqual({ kind: 'deny', reason: 'protected paths' })
+      }
     } finally {
       removeWorkspace(cwd)
     }

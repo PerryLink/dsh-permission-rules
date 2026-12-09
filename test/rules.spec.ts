@@ -7,6 +7,9 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   compileRules,
   compileRulesChain,
@@ -394,6 +397,25 @@ describe('matchRules — paths dimension', () => {
     expect(matchRules(set, 'read', { path: 'src/public/key.pem' }, CWD)).toBeUndefined()
   })
 
+  it('collapses .. before matching, closing the sub/../ bypass', () => {
+    const set = rules('rules:\n  - match: { paths: ["secrets/**"] }\n    action: deny\n    reason: protected')
+    expect(matchRules(set, 'read', { path: 'sub/../secrets/key' }, CWD)?.rule.action).toBe('deny')
+    expect(matchRules(set, 'read', { path: 'src/../secrets/key' }, CWD)?.rule.action).toBe('deny')
+    expect(matchRules(set, 'read', { path: './secrets/key' }, CWD)?.rule.action).toBe('deny')
+  })
+
+  it('drops candidates that resolve outside the workspace instead of matching them', () => {
+    const set = rules('rules:\n  - match: { paths: ["**/outside/**"] }\n    action: deny\n    reason: x')
+    expect(matchRules(set, 'read', { path: '../outside/key' }, CWD)).toBeUndefined()
+    expect(matchRules(set, 'read', { path: '../ws/other/outside/key' }, CWD)).toBeUndefined()
+  })
+
+  it('keeps ordinary in-root .. spellings equivalent to their collapsed form', () => {
+    const set = rules('rules:\n  - match: { paths: ["README.md"] }\n    action: deny\n    reason: readme\n  - match: { paths: ["secrets/**"] }\n    action: deny\n    reason: protected')
+    expect(matchRules(set, 'read', { path: 'src/../README.md' }, CWD)?.ruleIndex).toBe(0)
+    expect(matchRules(set, 'read', { path: 'secrets/key' }, CWD)?.ruleIndex).toBe(1)
+  })
+
   it('resolves absolute in-cwd candidates to relative form', () => {
     const set = rules('rules:\n  - match: { paths: ["**/*.env"] }\n    action: deny\n    reason: x')
     expect(matchRules(set, 'read', { file_path: '/ws/project/.env' }, CWD)?.rule.action).toBe('deny')
@@ -432,6 +454,53 @@ describe('matchRules — paths dimension', () => {
       .toEqual(['p', 'd', 'f'])
     const set = rules('rules:\n  - match: { paths: ["**/secrets/**"] }\n    action: deny\n    reason: x')
     expect(matchRules(set, 'mcp__fs__read', { arguments: { path: 'src/secrets/a' } }, CWD)?.rule.action).toBe('deny')
+  })
+})
+
+describe('matchRules — paths realpath resolution', () => {
+  it('resolves a symlinked directory for reads and for not-yet-created write targets', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dsh-pr-link-'))
+    try {
+      mkdirSync(join(cwd, 'secrets'))
+      writeFileSync(join(cwd, 'secrets', 'key'), 'x')
+      symlinkSync(join(cwd, 'secrets'), join(cwd, 'link'), 'junction')
+      const set = rules('rules:\n  - match: { paths: ["secrets/**"] }\n    action: deny\n    reason: x')
+      expect(matchRules(set, 'read', { path: 'link/key' }, cwd)?.rule.action).toBe('deny')
+      // `link/new` does not exist yet; the write still lands in secrets/.
+      expect(matchRules(set, 'write', { path: 'link/new' }, cwd)?.rule.action).toBe('deny')
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('drops a realpath that leaves the workspace', () => {
+    const base = mkdtempSync(join(tmpdir(), 'dsh-pr-escape-'))
+    const cwd = join(base, 'ws')
+    try {
+      mkdirSync(cwd)
+      mkdirSync(join(base, 'outside'))
+      writeFileSync(join(base, 'outside', 'key'), 'x')
+      symlinkSync(join(base, 'outside'), join(cwd, 'escape'), 'junction')
+      const set = rules('rules:\n  - match: { paths: ["outside/**"] }\n    action: deny\n    reason: x')
+      expect(matchRules(set, 'read', { path: 'escape/key' }, cwd)).toBeUndefined()
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves the workspace root itself when the cwd is a symlink', () => {
+    const base = mkdtempSync(join(tmpdir(), 'dsh-pr-root-'))
+    try {
+      mkdirSync(join(base, 'real-ws', 'secrets'), { recursive: true })
+      writeFileSync(join(base, 'real-ws', 'secrets', 'key'), 'x')
+      symlinkSync(join(base, 'real-ws'), join(base, 'link-ws'), 'junction')
+      const set = rules('rules:\n  - match: { paths: ["secrets/**"] }\n    action: deny\n    reason: x')
+      // The absolute spelling names the real root, which the lexical cwd
+      // (`link-ws`) does not share; only the root realpath can map it back.
+      expect(matchRules(set, 'read', { path: join(base, 'real-ws', 'secrets', 'key') }, join(base, 'link-ws'))?.rule.action).toBe('deny')
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 })
 
@@ -517,11 +586,33 @@ rules:
 })
 
 describe('normalizeWorkspacePath', () => {
-  it('drops outside-root absolutes and keeps ../ relative forms', () => {
-    expect(normalizeWorkspacePath('/ws/project', '../other/x')).toBe('../other/x')
+  it('collapses . and .. and drops every candidate that escapes the root', () => {
+    expect(normalizeWorkspacePath('/ws/project', 'sub/../secrets/key')).toBe('secrets/key')
+    expect(normalizeWorkspacePath('/ws/project', '../other/x')).toBe('')
+    expect(normalizeWorkspacePath('/ws/project', 'a/../../b')).toBe('')
+    // A `..` may climb above the root and come back: the OS resolves the
+    // same file, so dropping this spelling would reopen the bypass.
+    expect(normalizeWorkspacePath('/ws/project', '../project/secrets/key')).toBe('secrets/key')
+    expect(normalizeWorkspacePath('/ws/project', '/ws/project/../project/secrets/key')).toBe('secrets/key')
+    expect(normalizeWorkspacePath('/ws/project', '/ws/project/../other')).toBe('')
     expect(normalizeWorkspacePath('/ws/project', '/etc/passwd')).toBe('')
     expect(normalizeWorkspacePath('/ws/project', './a/b')).toBe('a/b')
+    expect(normalizeWorkspacePath('/ws/project', 'secrets//key')).toBe('secrets/key')
+    expect(normalizeWorkspacePath('/ws/project', '.')).toBe('')
+    expect(normalizeWorkspacePath('/ws/project', '..')).toBe('')
     expect(normalizeWorkspacePath('D:\\ws', 'C:\\other\\x')).toBe('')
+  })
+
+  it('reads a run of leading slashes as the posix root', () => {
+    expect(normalizeWorkspacePath('/ws/project', '//ws/project/secrets/key')).toBe('secrets/key')
+  })
+
+  it('collapses .. on windows drive paths without changing drive/case semantics', () => {
+    expect(normalizeWorkspacePath('D:\\ws\\project', 'sub\\..\\secrets\\key', true)).toBe('secrets/key')
+    expect(normalizeWorkspacePath('D:\\ws\\project', 'D:\\WS\\PROJECT\\sub\\..\\secrets\\key', true)).toBe('secrets/key')
+    expect(normalizeWorkspacePath('D:\\ws\\project', '..\\outside', true)).toBe('')
+    expect(normalizeWorkspacePath('D:\\ws\\project', 'D:\\ws\\project\\..\\..\\etc', true)).toBe('')
+    expect(normalizeWorkspacePath('D:\\ws\\project', 'd:/ws/project/secrets/key', false)).toBe('secrets/key')
   })
 
   it('compares the root prefix case-insensitively when asked', () => {
