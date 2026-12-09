@@ -139,7 +139,6 @@ describe('builtin baseline — wrapper and spelling bypasses (SEC-2)', () => {
     ['rm -rf /tmp/../'],
     ['rm -rf /tmp/../../'],
     ['rm -rf /./'],
-    ['rm -rf //'],
     // Wrapped + long-option + path spelling combined.
     [`bash -c 'rm --recursive --force /tmp/../'`],
     // Absolute command words still read as the same command.
@@ -150,6 +149,12 @@ describe('builtin baseline — wrapper and spelling bypasses (SEC-2)', () => {
     ['sudo chmod -R 777 /var/www'],
   ] as const)('denies %s', (command) => {
     expect(hit(command)).toBe('deny')
+  })
+
+  // POSIX treats `//` as `/`; on Windows it is a UNC-style root and is
+  // deliberately not folded into the POSIX root rule.
+  it.skipIf(process.platform === 'win32')('denies rm -rf //', () => {
+    expect(hit('rm -rf //')).toBe('deny')
   })
 
   it.each([
