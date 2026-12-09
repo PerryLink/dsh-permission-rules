@@ -71,6 +71,8 @@ export interface PermissionRulesSnapshot {
   sandboxMode: string | null
   proxyPort: number
   proxyActive: boolean
+  /** The bind failure that left the proxy inactive; null when it is active (or was never requested). */
+  proxyError: string | null
   denied: number
   askBlocked: number
   recent: readonly NetworkBlockView[]
@@ -100,6 +102,7 @@ export const PERMISSION_RULES_SNAPSHOT_SCHEMA = z.object({
   sandboxMode: z.string().nullable(),
   proxyPort: z.number().int(),
   proxyActive: z.boolean(),
+  proxyError: z.string().nullable(),
   denied: z.number().int(),
   askBlocked: z.number().int(),
   recent: z.array(z.object({

@@ -13,6 +13,7 @@ export type PermissionRulesLocaleKey =
   | 'proxy'
   | 'proxyActive'
   | 'proxyInactive'
+  | 'proxyError'
   | 'proxyDisabled'
   | 'upstream'
   | 'upstreamOff'
@@ -55,6 +56,7 @@ export const en: Record<PermissionRulesLocaleKey, string> = {
   proxy: 'Proxy',
   proxyActive: 'active on 127.0.0.1:{port}',
   proxyInactive: 'INACTIVE (bind failed — shell network policy is not enforced)',
+  proxyError: 'Proxy bind error: {error} — shell network access is denied until it binds.',
   proxyDisabled: 'network policy disabled',
   upstream: 'Upstream',
   upstreamOff: 'off — allowed connections dial directly',
@@ -98,6 +100,7 @@ export const zh: Record<PermissionRulesLocaleKey, string> = {
   proxy: '代理',
   proxyActive: '运行于 127.0.0.1:{port}',
   proxyInactive: '未激活（绑定失败——shell 网络策略未生效）',
+  proxyError: '代理绑定错误：{error}——代理恢复前 shell 网络访问一律拒绝。',
   proxyDisabled: '网络策略已停用',
   upstream: '上游',
   upstreamOff: '关闭 —— 已放行连接直连',

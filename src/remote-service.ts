@@ -54,6 +54,7 @@ export class PermissionRulesRemoteService extends TypertRemoteService {
       sandboxMode: snapshot.sandboxMode ?? null,
       proxyPort: snapshot.proxyPort,
       proxyActive: snapshot.proxyActive,
+      proxyError: snapshot.proxyError ?? null,
       denied: snapshot.denied,
       askBlocked: snapshot.askBlocked,
       recent: snapshot.recent.map(block => ({

@@ -171,9 +171,13 @@ export function PermissionRulesSection({ close, t, ...injected }: PermissionRule
     const proxyText = snapshot.enabled
       ? snapshot.proxyActive ? t('proxyActive', { port: snapshot.proxyPort }) : t('proxyInactive')
       : t('proxyDisabled')
+    const proxyDown = snapshot.enabled && !snapshot.proxyActive
     children.push(React.createElement('div', { key: 'proxy', style: ROW },
       React.createElement('span', { style: LABEL }, t('proxy')),
-      React.createElement('span', { style: VALUE }, proxyText)))
+      React.createElement('span', { style: proxyDown ? NOTICE_ERR : VALUE }, proxyText)))
+    if (proxyDown) {
+      children.push(React.createElement('div', { key: 'proxy-error', style: NOTICE_ERR }, t('proxyError', { error: snapshot.proxyError ?? t('unknown') })))
+    }
     const upstreamHead = snapshot.upstream.mode === 'off'
       ? t('upstreamOff')
       : `${snapshot.upstream.mode === 'inherit' ? t('upstreamInherit') : (snapshot.upstream.https ?? snapshot.upstream.http ?? '')}${snapshot.upstream.active ? '' : ` (${t('upstreamInactive')})`}`

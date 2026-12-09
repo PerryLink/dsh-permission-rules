@@ -1,3 +1,10 @@
+## Unreleased
+
+### Fixed
+
+- **The built-in high-risk baseline can no longer be dodged with a wrapper or an alternative spelling (SEC-2).** `argv` decomposition is now wrapper-aware: `sh`/`bash`/`zsh`/`dash` `-c` payloads are decomposed recursively (bounded at 4 nested levels), and the prefix wrappers `sudo`, `doas`, `env`, `nohup`, `nice`, `ionice`, `time`, `command`, `builtin`, `exec`, `timeout`, and `xargs` contribute the wrapped command as its own candidate with option/assignment values consumed (`env VAR=x cmd`, `sudo -u user cmd`, `timeout 5 cmd`). Each pipeline level keeps a wrapper-stripped signature, command words also match by basename (`/bin/rm`), path-shaped argument tokens collapse `.`/`..` lexically (`rm -rf /tmp/../` is `/`), and `rm --recursive --force` / `rm -r -f` produce the canonical `-rf` token. So `bash -c 'rm -rf /'`, `sudo rm -rf /`, `timeout 5 rm -rf /`, `rm --recursive --force /`, and `rm -rf /tmp/../` now hit the shipped baseline. Expansion remains lexical: `eval`, command substitution, stdin scripts, script files, aliases, and variable indirection are documented as unsupported. The shared rule-syntax corpus gains four vectors for the new semantics.
+- **A network-proxy bind failure is fail-closed instead of a single log warning (SEC-3).** When `network.enabled` is true but the proxy never bound, shell tools are denied at `tools/pre-execute` in `deny-all`/`whitelist` mode (the structured `[network: denied]` reason names the bind error and outranks an `allow` rule); `allow-all` keeps passing because the policy is already permissive. The failure is recorded as `proxyError`, exposed on the settings-page wire snapshot, and `/rules network` now returns a red `error` result naming it. A settings save that rebinds a freed port clears the error and restores normal per-connection enforcement; dry-run (`enforce: false`) delegates while auditing the would-be denial.
+
 ## v0.8.8 - 2026-11-25
 
 ### Fixed

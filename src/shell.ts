@@ -30,6 +30,79 @@ export interface ShellDecomposition {
   readonly commands: readonly ShellSimpleCommand[]
 }
 
+/**
+ * One simple command produced by {@link expandShellCommand}: the plain
+ * decomposition plus the pipeline level it belongs to. A wrapper candidate
+ * (`sudo`, `env`, `timeout`, …) and the command it wraps are separate
+ * candidates at the SAME pipeline level; a `-c` payload is a nested level
+ * with its own pipeline signature.
+ */
+export interface ExpandedShellCommand extends ShellSimpleCommand {
+  /**
+   * Command words of this command's own pipeline level, prefix wrappers
+   * stripped and reduced to basenames, joined by `|` (e.g. `curl|sh` for
+   * `curl … | sudo sh`). Reconstructed per level so a nested `-c` payload
+   * carries its own signature instead of the outer one.
+   */
+  readonly pipeline: string
+  /** Shell nesting depth: 0 for the top-level command line, 1 for a `-c` payload, and so on. */
+  readonly depth: number
+}
+
+/** Shells whose `-c` argument is itself a shell program. */
+const SHELL_COMMANDS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash'])
+
+/** How many nested `-c` payload levels are expanded (bounds recursive shell nesting). */
+export const MAX_SHELL_DEPTH = 4
+
+/**
+ * How many stacked prefix wrappers one command is unwrapped through. The
+ * chain only shrinks (each step consumes at least one token), so this is a
+ * stack-safety cap rather than a semantic limit.
+ */
+const MAX_WRAPPER_CHAIN = 32
+
+/** How one prefix wrapper consumes its own options before the wrapped command. */
+interface WrapperSpec {
+  /** Short option characters that consume the next token (or the rest of their own token). */
+  readonly shortValue?: string
+  /** Long options that consume the next token (the `--opt=value` form needs no entry). */
+  readonly longValue?: readonly string[]
+  /** `env`-style `NAME=value` assignments before the command. */
+  readonly envAssignments?: boolean
+  /** `timeout`-style DURATION token before the command. */
+  readonly duration?: boolean
+}
+
+/**
+ * The prefix wrappers that execute another command. Each entry lists only
+ * the options that TAKE A VALUE, because those are the ones whose value
+ * must not be mistaken for the wrapped command; every other `-`/`--` token
+ * is skipped as a flag. `command -v/-V` looks a command up instead of
+ * running it, but treating the looked-up word as the command is the
+ * fail-closed direction.
+ */
+const PREFIX_WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
+  sudo: {
+    shortValue: 'ugpChrtURD',
+    longValue: ['user', 'group', 'prompt', 'close-from', 'host', 'role', 'type', 'other-user', 'chdir', 'chroot', 'command-timeout'],
+  },
+  doas: { shortValue: 'uC', longValue: ['user', 'config'] },
+  env: { shortValue: 'uSC', longValue: ['unset', 'chdir', 'split-string'], envAssignments: true },
+  nohup: {},
+  nice: { shortValue: 'n', longValue: ['adjustment'] },
+  ionice: { shortValue: 'cnpu', longValue: ['class', 'classdata', 'pid', 'uid'] },
+  time: { shortValue: 'of', longValue: ['output', 'format'] },
+  command: {},
+  builtin: {},
+  exec: { shortValue: 'a' },
+  timeout: { shortValue: 'sk', longValue: ['signal', 'kill-after'], duration: true },
+  xargs: {
+    shortValue: 'adEILnPs',
+    longValue: ['arg-file', 'delimiter', 'eof', 'replace', 'max-lines', 'max-args', 'max-procs', 'max-chars', 'process-slot-var'],
+  },
+}
+
 /** One token of the current simple command. */
 interface Word {
   readonly text: string
@@ -89,6 +162,14 @@ export function decomposeShellCommand(text: string): ShellDecomposition {
   let i = 0
   while (i < text.length) {
     const ch = text[i] as string
+    // `$'…'` (ANSI-C quoting) and `$"…"` (locale translation) are a quote
+    // marker, not part of the word: drop the `$` and let the quote branch
+    // below consume the content, so the token reads as the shell will see
+    // it. A bare `$name` is NOT followed by a quote and is untouched.
+    if (ch === '$' && (text[i + 1] === "'" || text[i + 1] === '"')) {
+      i += 1
+      continue
+    }
     if (ch === '\\') {
       const next = text[i + 1]
       buffer += next ?? '\\'
@@ -184,4 +265,184 @@ export function decomposeShellCommand(text: string): ShellDecomposition {
   }
   endCommand()
   return { commands }
+}
+
+/**
+ * Decompose one shell command line AND expand the wrappers that hide the
+ * real command: `sh|bash|zsh|dash -c <payload>` is decomposed recursively,
+ * and a prefix wrapper (`sudo`, `doas`, `env`, `nohup`, `nice`, `ionice`,
+ * `time`, `command`, `builtin`, `exec`, `timeout`, `xargs`) contributes
+ * both its own candidate and the wrapped command's candidate. Every
+ * candidate carries the wrapper-stripped pipeline signature of its level,
+ * so a pipeline rule (`curl|sh`) still fires when a wrapper sits in the
+ * chain. Expansion is purely lexical and best-effort: `eval`, command
+ * substitution, stdin scripts, and script files are not resolved.
+ * @param text - the raw command line.
+ * @param maxDepth - nested `-c` payload levels to expand (default {@link MAX_SHELL_DEPTH}).
+ * @returns every candidate command in textual/expansion order.
+ */
+export function expandShellCommand(text: string, maxDepth = MAX_SHELL_DEPTH): ExpandedShellCommand[] {
+  const expanded: ExpandedShellCommand[] = []
+  expandLevel(text, 0, Math.max(0, Math.trunc(maxDepth)), expanded)
+  return expanded
+}
+
+/** Decompose one level and visit every simple command at that shell nesting depth. */
+function expandLevel(text: string, depth: number, maxDepth: number, out: ExpandedShellCommand[]): void {
+  const { commands } = decomposeShellCommand(text)
+  if (commands.length === 0) return
+  // The signature is computed from the effective (wrapper-stripped) words so
+  // `curl … | sudo sh` still reads as `curl|sh` to a pipeline rule.
+  const pipeline = commands.map(command => effectiveCommandWord(command.command, command.args)).join('|')
+  for (const command of commands) {
+    visitCommand(command.command, command.args, command.redirects, depth, maxDepth, pipeline, out)
+  }
+}
+
+/**
+ * Emit one simple command, expand its `-c` payload, then iteratively strip
+ * prefix wrappers and emit each wrapped command (same pipeline level).
+ * Iterating rather than recursing keeps a deeply stacked wrapper chain from
+ * growing the stack; the chain is capped anyway.
+ */
+function visitCommand(
+  command: string,
+  args: readonly string[],
+  redirects: readonly string[],
+  depth: number,
+  maxDepth: number,
+  pipeline: string,
+  out: ExpandedShellCommand[],
+): void {
+  let currentCommand = command
+  let currentArgs = args
+  let currentRedirects = redirects
+  for (let wrapped = 0; ; wrapped += 1) {
+    out.push({ command: currentCommand, args: currentArgs, redirects: currentRedirects, pipeline, depth })
+    const payload = shellPayload(currentCommand, currentArgs)
+    if (payload !== undefined && payload.trim().length > 0 && depth < maxDepth) {
+      expandLevel(payload, depth + 1, maxDepth, out)
+    }
+    if (wrapped >= MAX_WRAPPER_CHAIN) return
+    const inner = unwrapPrefix(currentCommand, currentArgs)
+    if (inner === undefined) return
+    currentCommand = inner[0] as string
+    currentArgs = inner.slice(1)
+    // Redirects bind to the wrapped invocation (`sudo rm -rf / > log`), so
+    // they stay on the outer candidate and are not duplicated downward.
+    currentRedirects = []
+  }
+}
+
+/** The final path component of a command word (Windows separators accepted). */
+function commandBasename(command: string): string {
+  const posix = command.replaceAll('\\', '/')
+  const slash = posix.lastIndexOf('/')
+  return slash < 0 ? posix : posix.slice(slash + 1)
+}
+
+/**
+ * Consume one wrapper option token, returning the index AFTER the option
+ * and any value it takes. Handles `--opt=value`, `--opt value`, short
+ * clusters (`-n 5`, `-n5`, `-xvf`), and the `--` terminator.
+ */
+function consumeWrapperOption(args: readonly string[], index: number, spec: WrapperSpec): number {
+  const token = args[index] as string
+  if (token === '--') return index + 1
+  if (token.startsWith('--')) {
+    if (token.includes('=')) return index + 1
+    return (spec.longValue ?? []).includes(token.slice(2)) ? index + 2 : index + 1
+  }
+  const flags = token.slice(1)
+  for (let offset = 0; offset < flags.length; offset += 1) {
+    if (spec.shortValue?.includes(flags[offset] as string) === true) {
+      return offset === flags.length - 1 ? index + 2 : index + 1
+    }
+  }
+  return index + 1
+}
+
+/**
+ * Strip one prefix wrapper: return the wrapped argv (command word first),
+ * or undefined when the command is not a recognized wrapper or names no
+ * wrapped command. `env VAR=x cmd`, `sudo -u user cmd`, and
+ * `timeout 5 cmd` take their values correctly.
+ */
+function unwrapPrefix(command: string, args: readonly string[]): string[] | undefined {
+  const spec = PREFIX_WRAPPERS[commandBasename(command)]
+  if (spec === undefined) return undefined
+  let index = 0
+  while (index < args.length) {
+    const token = args[index] as string
+    if (token === '--') {
+      index += 1
+      break
+    }
+    if (spec.envAssignments === true && /^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
+      index += 1
+      continue
+    }
+    if (token.startsWith('-') && token !== '-') {
+      index = consumeWrapperOption(args, index, spec)
+      continue
+    }
+    break
+  }
+  if (spec.duration === true && index < args.length && isTimeoutDuration(args[index] as string)) index += 1
+  if (index >= args.length) return undefined
+  return args.slice(index)
+}
+
+/** Whether one token is a GNU `timeout` DURATION (`5`, `5s`, `1.5m`, `infinity`). */
+function isTimeoutDuration(token: string): boolean {
+  return /^(?:\d+(?:\.\d+)?[smhd]?|infinity)$/i.test(token)
+}
+
+/**
+ * The text a shell runs when invoked with `-c` (including a clustered
+ * `-lc`/`-xc`), or undefined for a shell with no `-c`. `-o`/`-O` take a
+ * value and are skipped with it; an attached `-cSTRING` form is honored.
+ */
+function shellPayload(command: string, args: readonly string[]): string | undefined {
+  if (!SHELL_COMMANDS.has(commandBasename(command))) return undefined
+  let index = 0
+  while (index < args.length) {
+    const token = args[index] as string
+    if (token === '--') {
+      break
+    }
+    if (token.startsWith('--')) {
+      index += token === '--rcfile' || token === '--init-file' ? 2 : 1
+      continue
+    }
+    if (token.startsWith('-') && token !== '-') {
+      if (token === '-o' || token === '-O') {
+        index += 2
+        continue
+      }
+      const flags = token.slice(1)
+      const c = flags.indexOf('c')
+      if (c >= 0) {
+        const attached = flags.slice(c + 1)
+        if (attached.length > 0) return attached
+        const payload = args[index + 1]
+        return typeof payload === 'string' ? payload : undefined
+      }
+      index += 1
+      continue
+    }
+    break
+  }
+  return undefined
+}
+
+/** One simple command's effective command word: prefix wrappers stripped, basename kept. */
+function effectiveCommandWord(command: string, args: readonly string[]): string {
+  let argv = [command, ...args]
+  for (let wrapped = 0; wrapped < MAX_WRAPPER_CHAIN; wrapped += 1) {
+    const inner = unwrapPrefix(argv[0] as string, argv.slice(1))
+    if (inner === undefined) break
+    argv = inner
+  }
+  return commandBasename(argv[0] as string)
 }

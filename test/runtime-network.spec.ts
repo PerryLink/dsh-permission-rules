@@ -279,6 +279,106 @@ describe('/rules network command', () => {
   })
 })
 
+describe('proxy bind failure is fail-closed (SEC-3)', () => {
+  /** Hold a loopback port so the policy proxy's bind must fail with EADDRINUSE. */
+  async function holdPort(): Promise<{ port: number; release: () => Promise<void> }> {
+    const server = createServer()
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('port holder bind failed')
+    return {
+      port: address.port,
+      release: () => new Promise<void>(resolve => {
+        server.close(() => resolve())
+      }),
+    }
+  }
+
+  it('denies shell tools in deny-all mode and reports the error in snapshot and /rules network', async () => {
+    const holder = await holdPort()
+    const cwd = tempWorkspace()
+    // A user rule that allows bash must NOT re-open the unadjudicated egress.
+    writeRules(cwd, 'rules:\n  - match: { tools: [bash] }\n    action: allow\n    reason: user allows bash\n')
+    const harness = await mountNetwork({ mode: 'deny-all', proxyBind: '127.0.0.1', proxyPort: holder.port }, { cwd })
+    try {
+      const runtime = runtimeOf(harness)
+      const snapshot = runtime.networkSnapshot()
+      expect(snapshot.proxyActive).toBe(false)
+      expect(snapshot.proxyError).toContain('EADDRINUSE')
+
+      const decision = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'curl https://example.com' }, agent: harness.agent }))
+      expect(decision.kind).toBe('deny')
+      if (decision.kind === 'deny') {
+        expect(decision.reason).toContain('[network: denied]')
+        expect(decision.reason).toContain('proxy is inactive')
+        expect(decision.reason).toContain('EADDRINUSE')
+      }
+      const audit = harness.session.snapshotEvents().filter(event => event.type === 'permissionRules/decision').at(-1)
+      expect(audit?.data).toMatchObject({ toolName: 'bash', action: 'deny', outcome: 'deny' })
+      expect((audit?.data as { reason?: string }).reason).toContain('proxy is inactive')
+
+      // Non-shell tools keep their normal rule path (the allow rule fires).
+      const read = await dispatchPreExecute(harness.ctx, makeExec({ name: 'read', arguments: { path: 'a.txt' }, agent: harness.agent }))
+      expect(read.kind).toBe('allow')
+
+      // The settings-page wire snapshot carries the bind error.
+      const remote = harness.ctx.get('permissionRules') as PermissionRulesRemoteService
+      expect(remote.networkStatus()).toMatchObject({ proxyActive: false, proxyError: expect.stringContaining('EADDRINUSE') })
+
+      // /rules network is a red result naming the failure.
+      const execution = await harness.ctx.commands.execute(harness.agent, '/rules network', [], new AbortController().signal)
+      expect(execution?.result.kind).toBe('error')
+      const text = execution?.result.kind === 'error' ? execution.result.text : ''
+      expect(text).toContain('INACTIVE')
+      expect(text).toContain('Proxy bind failed')
+    } finally {
+      await holder.release()
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('denies in whitelist mode, delegates in dry-run, and allows the already-permissive allow-all mode', async () => {
+    const holder = await holdPort()
+    try {
+      const whitelist = await mountNetwork({ mode: 'whitelist', proxyPort: holder.port })
+      expect((await dispatchPreExecute(whitelist.ctx, makeExec({ name: 'bash', arguments: { command: 'echo hi' }, agent: whitelist.agent }))).kind).toBe('deny')
+      removeWorkspace(whitelist.cwd)
+
+      const permissive = await mountNetwork({ mode: 'allow-all', proxyPort: holder.port })
+      expect((await dispatchPreExecute(permissive.ctx, makeExec({ name: 'bash', arguments: { command: 'echo hi' }, agent: permissive.agent }))).kind).toBe('allow')
+      removeWorkspace(permissive.cwd)
+
+      const dryRun = await mountNetwork({ mode: 'deny-all', proxyPort: holder.port }, { enforce: false })
+      const delegated = await dispatchPreExecute(dryRun.ctx, makeExec({ name: 'bash', arguments: { command: 'echo hi' }, agent: dryRun.agent }), () => Promise.resolve({ kind: 'allow' }))
+      expect(delegated.kind).toBe('allow')
+      const audit = dryRun.session.snapshotEvents().filter(event => event.type === 'permissionRules/decision').at(-1)
+      expect(audit?.data).toMatchObject({ action: 'deny', outcome: 'allow', dryRun: true })
+      removeWorkspace(dryRun.cwd)
+    } finally {
+      await holder.release()
+    }
+  })
+
+  it('clears the error and starts enforcing once a settings retry binds the freed port', async () => {
+    const holder = await holdPort()
+    const harness = await mountNetwork({ mode: 'deny-all', proxyBind: '127.0.0.1', proxyPort: holder.port })
+    try {
+      const runtime = runtimeOf(harness)
+      expect(runtime.networkSnapshot().proxyActive).toBe(false)
+      await holder.release()
+      await runtime.onNetworkConfigChanged()
+      const recovered = runtime.networkSnapshot()
+      expect(recovered.proxyActive).toBe(true)
+      expect(recovered.proxyError).toBeUndefined()
+      // With the proxy bound, the tool-layer guard is gone and the proxy
+      // decides the connection (the shell call itself passes through).
+      expect((await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'echo hi' }, agent: harness.agent }))).kind).toBe('allow')
+    } finally {
+      removeWorkspace(harness.cwd)
+    }
+  })
+})
+
 describe('settings-page Remote service', () => {
   it('serves the snapshot, the known-source rule editor, and validated saves', async () => {
     const cwd = tempWorkspace()

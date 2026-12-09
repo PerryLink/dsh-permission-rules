@@ -29,7 +29,7 @@ rules:        # 规则列表，按书写顺序求值；可以省略或为空
 | `paths` | `string[]` | 工作区相对路径模式，任一候选命中任一模式即可。候选来自参数中下列键的值（**任意嵌套深度**、深度上限）：`path` `paths` `file` `files` `file_path` `dir` `directory` `directories` `cwd` `workspace` `root` `target` `targets` `output`。候选先做词法归一化并解析符号链接；落在工作区外的候选一律丢弃（`paths` 只寻址工作区内的路径），细节见下文「路径归一化与符号链接」。路径模式中 `*` 不跨 `/`，`**` 跨任意深度（含零层）。`caseInsensitivePaths` 开启时（Windows 默认）根比较与模式匹配忽略 ASCII 大小写。 |
 | `absent` | `string[]` | 必须**缺席**的参数键；**每个列出的键都必须缺失**（非对象参数天然满足）。 |
 | `when` | `{ env, platform }` | 宿主条件：`env` 为环境变量名 → 模式（**每个列出的变量都必须存在且命中**）；`platform` 为任一命中即可的封闭列表（`aix` `android` `darwin` `freebsd` `linux` `openbsd` `sunos` `win32`）。 |
-| `argv` | `{ command, args, anyArg, pipeline }` | shell 命令分解作用域：命中携带命令字符串参数（`command`/`cmd`/`script`/`command_line`/`commandLine`）且其词法分解命中每个列出字段的调用。`command` 命中任一简单命令的命令词；`pipeline` 命中用 `|` 连接的命令词序列；`args` 要求每个模式都命中某 token；`anyArg` 要求某 token 命中某模式（两者均支持 `!` 否定）。参数 token 含重定向目标。详见下一节。 |
+| `argv` | `{ command, args, anyArg, pipeline }` | shell 命令分解作用域：命中携带命令字符串参数（`command`/`cmd`/`script`/`command_line`/`commandLine`）且其**wrapper 感知**的词法分解命中每个列出字段的调用。`command` 命中任一简单命令的命令词（或其 basename）；`pipeline` 命中剥离前缀包装器后用 `|` 连接的命令词序列；`args` 要求每个模式都命中某 token；`anyArg` 要求某 token 命中某模式（两者均支持 `!` 否定）。参数 token 含重定向目标。详见下一节。 |
 | `network` | `{ domains, ips, ports, schemes }` | 网络作用域（网络规则）：调用必须携带命中每个列出维度的 URL 候选。`domains`（无通配符时包含子域）、`ips`（字面量/glob/CIDR）、`ports`（`*`、单端口或区间）、`schemes`（`http`/`https`）。详见下一节。 |
 
 所有维度为 AND：一条规则只有在它的**每个非空维度都命中**时才命中。规则按顺序求值，**首条命中生效**；无命中 = 透传。
@@ -72,6 +72,16 @@ rules:
 ## argv 维度（shell 命令分解）
 
 `match` 带 `argv` 块的规则会命中命令字符串参数——即 `command`/`cmd`/`script`/`command_line`/`commandLine` 的值（任意嵌套深度）——先做词法分解再匹配。分解对引号/转义/管道/控制运算符/重定向有感知，得到每个简单命令的命令词、参数 token 与重定向目标，从而获得 `params.command` 子串 glob 无法表达的「token 级精确」匹配（例如 `rm -rf /tmp` 不是 `rm -rf /`）。
+
+分解同时是 **wrapper 感知**的，因此加一层包装器无法绕开规则：
+
+- `sh`/`bash`/`zsh`/`dash`/`ksh`/`mksh`/`ash` 的 `-c <payload>` 会递归分解（最多 4 层嵌套 payload；`-lc` 这类聚合短选项也能识别）。
+- 前缀包装器 `sudo`、`doas`、`env`、`nohup`、`nice`、`ionice`、`time`、`command`、`builtin`、`exec`、`timeout`、`xargs` 会同时产出**自身**与**被包装命令**两个候选，并正确跳过选项取值与 `NAME=value` 赋值（`env VAR=x cmd`、`sudo -u user cmd`、`timeout -s KILL 5s cmd`）。
+- 每一层管道都会用剥离包装器后的命令词重建自己的签名，所以 `bash -c 'curl … | sh'` 与 `curl … | sudo sh` 仍命中 `pipeline: ["curl*|*sh"]`。
+- 命令词同时按原样与 basename 匹配，因此 `/bin/rm` 仍读作 `rm`。
+- 路径形态的参数 token 会做词法 `.`/`..` 折叠（`rm -rf /tmp/../` 即 `/`）；`rm` 的 `--recursive --force` / `-r -f` 写法还会产生规范化的 `-rf` token。
+
+展开是纯词法、尽力而为的：不会解析 `eval`、命令替换（`$(…)`、反引号）、stdin 脚本（`… | bash`）、脚本文件（`bash script.sh`）、别名或变量间接，`xargs` 在运行期补入的参数也无从得知。
 
 | 字段 | 语义 |
 |---|---|

@@ -13,7 +13,8 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { parse } from 'yaml'
 import { compileGlob, compilePatternRegex } from './glob.ts'
-import { decomposeShellCommand } from './shell.ts'
+import { expandShellCommand } from './shell.ts'
+import type { ExpandedShellCommand } from './shell.ts'
 
 /** What one matched rule does to a pending tool call. */
 export type RuleAction = 'allow' | 'deny' | 'ask'
@@ -735,20 +736,32 @@ function matchAbsent(rule: CompiledRule, argRecord: Record<string, unknown> | un
 /**
  * Whether a rule's `argv` dimension holds: at least one command-string
  * argument must decompose into simple commands satisfying EVERY listed
- * field. `command` matches any simple-command word; `pipeline` matches the
- * command words joined by `|` (e.g. `curl|sh`); `args` requires every
+ * field. The decomposition is WRAPPER-AWARE: `bash -c 'rm -rf /'`, `sudo
+ * rm -rf /`, `env rm -rf /`, `timeout 5 rm -rf /`, and the other prefix
+ * wrappers yield the wrapped command as its own candidate (see
+ * {@link expandShellCommand}), so a rule cannot be dodged with one layer
+ * of indirection. `command` matches any candidate's command word or its
+ * basename (so `/bin/rm` still reads as `rm`); `pipeline` matches the
+ * wrapper-stripped command words of each pipeline level joined by `|`
+ * (e.g. `curl|sh`, including `curl … | sudo sh`); `args` requires every
  * positive pattern to match some token and no negative to match any;
  * `anyArg` requires some token to match a positive pattern (when one is
  * listed) and no negative to match any. Argument tokens include redirect
  * targets, so `> /etc/passwd` feeds the same token set as an argument.
+ * Path-shaped tokens have `.`/`..` collapsed lexically, and `rm`'s
+ * `--recursive --force` / `-r -f` spellings also produce the canonical
+ * `-rf` token.
  */
 function matchArgv(rule: CompiledRule, args: Record<string, unknown>): boolean {
   const argv = rule.argv
   if (argv === undefined) return true
-  const commands = extractCommandCandidates(args).flatMap(text => decomposeShellCommand(text).commands)
+  const commands = normalizeExpandedCommands(extractCommandCandidates(args).flatMap(text => expandShellCommand(text)))
   if (commands.length === 0) return false
-  if (argv.command.length > 0 && !commands.some(command => argv.command.some(regex => regex.test(command.command)))) return false
-  if (argv.pipeline.length > 0 && !argv.pipeline.some(regex => regex.test(commands.map(command => command.command).join('|')))) return false
+  if (argv.command.length > 0 && !commands.some(command => argv.command.some(regex => regex.test(command.command) || regex.test(shellCommandBasename(command.command))))) return false
+  if (argv.pipeline.length > 0) {
+    const pipelines = new Set(commands.map(command => command.pipeline))
+    if (!argv.pipeline.some(regex => [...pipelines].some(signature => regex.test(signature)))) return false
+  }
   const tokens = commands.flatMap(command => [...command.args, ...command.redirects])
   if (argv.args.positive.length > 0) {
     for (const pattern of argv.args.positive) {
@@ -759,6 +772,84 @@ function matchArgv(rule: CompiledRule, args: Record<string, unknown>): boolean {
   if (argv.anyArg.positive.length > 0 && !tokens.some(token => argv.anyArg.positive.some(regex => regex.test(token)))) return false
   if (argv.anyArg.negative.length > 0 && tokens.some(token => argv.anyArg.negative.some(regex => regex.test(token)))) return false
   return true
+}
+
+/** The final path component of a command word (Windows separators accepted). */
+function shellCommandBasename(command: string): string {
+  const posix = toPosix(command)
+  const slash = posix.lastIndexOf('/')
+  return slash < 0 ? posix : posix.slice(slash + 1)
+}
+
+/**
+ * Apply the two token normalizations the built-in baseline relies on:
+ * path-shaped arguments get `.`/`..` collapsed lexically (so
+ * `rm -rf /tmp/../` names `/`), and `rm`'s long/separate flags produce the
+ * canonical `-rf` token (`--recursive --force`, `-r -f`). Only tokens that
+ * actually spell a path are rewritten; plain flags, URLs, and tokens with
+ * whitespace pass through untouched.
+ */
+function normalizeExpandedCommands(commands: readonly ExpandedShellCommand[]): ExpandedShellCommand[] {
+  return commands.map(command => ({
+    ...command,
+    args: canonicalShellArgs(command.command, command.args.map(normalizeShellPathToken)),
+    redirects: command.redirects.map(normalizeShellPathToken),
+  }))
+}
+
+/**
+ * Collapse `.`/`..` in one shell argument that spells a path. Absolute
+ * paths are resolved to the filesystem root (`/tmp/../` → `/`); relative
+ * paths collapse only when they actually contain a `.`/`..` segment, so a
+ * well-formed `./build` keeps its spelling. `KEY=value` forms (`dd
+ * of=/dev/sda`) normalize the value and keep the key. URLs, tokens with
+ * whitespace, and non-path tokens are returned unchanged.
+ */
+function normalizeShellPathToken(token: string): string {
+  if (token.length === 0 || /\s/.test(token) || token.includes('://')) return token
+  const posix = toPosix(token)
+  let key = ''
+  let value = posix
+  const equals = posix.indexOf('=')
+  if (equals > 0 && posix.slice(equals + 1).includes('/')) {
+    key = posix.slice(0, equals + 1)
+    value = posix.slice(equals + 1)
+  }
+  const parsed = splitPath(value)
+  if (parsed.prefix === '' && !parsed.segments.some(segment => segment === '.' || segment === '..')) return token
+  const collapsed = collapseSegments(parsed.segments)
+  if (parsed.prefix === '' && collapsed.length === 0) return token
+  // POSIX treats any leading slash run as one root; only Windows gives
+  // `//server/share` UNC meaning.
+  const prefix = parsed.prefix === '//' && process.platform !== 'win32' ? '/' : parsed.prefix
+  const rendered = prefix === '' ? collapsed.join('/') : renderPath({ prefix, segments: collapsed })
+  return `${key}${rendered}`
+}
+
+/**
+ * Add canonical short-option tokens for long/separate spellings the
+ * built-in rules match literally: `rm --recursive --force` and `rm -r -f`
+ * both contribute `-rf`; `chmod --recursive` / `chown --recursive`
+ * contribute `-R`. The original tokens are kept so no existing rule (or
+ * user rule matching the long form) loses its match.
+ */
+function canonicalShellArgs(command: string, args: readonly string[]): string[] {
+  const head = shellCommandBasename(command)
+  if (head === 'rm') {
+    let recursive = false
+    let force = false
+    for (const token of args) {
+      if (token === '--recursive') recursive = true
+      else if (token === '--force') force = true
+      else if (/^-[A-Za-z]+$/.test(token)) {
+        if (token.includes('r') || token.includes('R')) recursive = true
+        if (token.includes('f')) force = true
+      }
+    }
+    return recursive && force ? [...args, '-rf'] : [...args]
+  }
+  if ((head === 'chmod' || head === 'chown') && args.includes('--recursive')) return [...args, '-R']
+  return [...args]
 }
 
 /** Collect command-string candidates from tool arguments (the documented command keys, any depth). */

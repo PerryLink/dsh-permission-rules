@@ -34,6 +34,7 @@ const VALID_SNAPSHOT: PermissionRulesSnapshot = {
   sandboxMode: 'workspace-write',
   proxyPort: 8123,
   proxyActive: true,
+  proxyError: null,
   denied: 4,
   askBlocked: 1,
   upstream: { mode: 'inherit', http: 'http://proxy.example:3128', https: 'http://proxy.example:3128', active: true, chained: 3 },
@@ -81,6 +82,12 @@ describe('PERMISSION_RULES_SNAPSHOT_SCHEMA', () => {
     expect(PERMISSION_RULES_SNAPSHOT_SCHEMA.parse(VALID_SNAPSHOT)).toEqual(VALID_SNAPSHOT)
   })
 
+  it('carries a bind error on an inactive proxy', () => {
+    const parsed = PERMISSION_RULES_SNAPSHOT_SCHEMA.parse({ ...VALID_SNAPSHOT, proxyActive: false, proxyPort: 0, proxyError: 'EADDRINUSE' })
+    expect(parsed.proxyActive).toBe(false)
+    expect(parsed.proxyError).toBe('EADDRINUSE')
+  })
+
   it('accepts the deny-all/allow-all modes, null sandbox, and an empty recent list', () => {
     const minimal = PERMISSION_RULES_SNAPSHOT_SCHEMA.parse({
       enabled: false,
@@ -89,6 +96,7 @@ describe('PERMISSION_RULES_SNAPSHOT_SCHEMA', () => {
       sandboxMode: null,
       proxyPort: 0,
       proxyActive: false,
+      proxyError: null,
       denied: 0,
       askBlocked: 0,
       upstream: { mode: 'off', http: null, https: null, active: false, chained: 0 },

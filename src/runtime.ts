@@ -192,6 +192,8 @@ export class PermissionRulesRuntime {
 
   /** The network proxy, when the policy is enabled and mounted. */
   private networkProxy: NetworkProxy | undefined
+  /** Why the last proxy bind failed; undefined after a successful bind (drives the fail-closed shell guard). */
+  private proxyError: string | undefined
   /** Ambient upstream candidates, captured ONCE before this plugin injects its own (see {@link captureAmbientUpstream}). */
   private ambientUpstream: AmbientUpstream | undefined
   private ambientCaptured = false
@@ -505,8 +507,11 @@ export class PermissionRulesRuntime {
    * their say. Network-scoped rule hits on tool calls carry the structured
    * `[network: …]` marker; when NO rule matches a web tool
    * (`web_fetch`/`web_search`) the network mode default applies (deny-all
-   * denies, whitelist asks/denies, allow-all passes) — shell tools are
-   * NOT gated here, the proxy enforces their traffic per connection.
+   * denies, whitelist asks/denies, allow-all passes). Shell tools are
+   * normally not gated here — the proxy enforces their traffic per
+   * connection — EXCEPT when the proxy is enabled but inactive: then a
+   * restricting mode denies the tool outright (the one case where the
+   * per-connection seam cannot run at all).
    * Under `enforce: false` (dry-run) a deny/ask hit also delegates — the
    * record keeps the would-be action with `dryRun: true` and the actual
    * downstream outcome. Audit is appended once the final outcome is
@@ -519,6 +524,19 @@ export class PermissionRulesRuntime {
   async preExecute(exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> {
     const cwd = exec.agent?.session.header.cwd ?? process.cwd()
     const loaded = this.rulesFor(cwd)
+    // Fail closed when the policy is enabled but its proxy never bound: a
+    // shell call would then reach the network unadjudicated. This outranks
+    // an `allow` rule (the rule allows the tool, not the unproxied egress).
+    const inactive = this.proxyInactiveReason(exec)
+    if (inactive !== undefined) {
+      if (!this.config.enforce) {
+        const decision = await next()
+        this.audit(exec, loaded, undefined, decision.kind, true, 'deny', inactive)
+        return decision
+      }
+      this.audit(exec, loaded, undefined, 'deny', false, 'deny', inactive)
+      return { kind: 'deny', reason: inactive }
+    }
     const hit = matchRules(loaded.compiled, exec.name, exec.arguments, cwd, this.matchContext(exec))
     if (hit !== undefined && hit.rule.action !== 'allow') {
       const structured = hit.rule.network !== undefined
@@ -565,6 +583,32 @@ export class PermissionRulesRuntime {
     return fallback.action === 'allow' ? undefined : fallback.action
   }
 
+  /** Whether the policy proxy is mounted and bound (shell traffic is adjudicated per connection). */
+  private proxyActive(): boolean {
+    const proxy = this.networkProxy
+    return proxy !== undefined && proxy.port > 0
+  }
+
+  /**
+   * The fail-closed guard for shell tools when the network policy is
+   * enabled but its proxy never bound. Shell subprocess traffic has no
+   * tool-layer target to match, so without the proxy the policy cannot be
+   * enforced at all — a restricting mode therefore denies the call instead
+   * of letting it out unproxied. `allow-all` is already permissive and
+   * needs no guard. The refusal outranks an `allow` rule (that rule allows
+   * the tool, not unadjudicated egress).
+   * @param exec - the pending call.
+   * @returns the structured denial reason, or undefined when no guard applies.
+   */
+  private proxyInactiveReason(exec: ToolExecution): string | undefined {
+    const network = this.config.network
+    if (!network.enabled || !isShellTool(exec.name) || this.proxyActive()) return undefined
+    const { mode } = this.resolveNetworkMode(exec.agent?.session)
+    if (mode === 'allow-all') return undefined
+    const detail = this.proxyError ?? 'the proxy is not running'
+    return `[network: denied] the network policy proxy is inactive (${detail}) — shell network access cannot be enforced in ${mode} mode, so the call is blocked until the proxy binds (run /rules network; check network.proxyBind/network.proxyPort)`
+  }
+
   /**
    * Append the log-only `permissionRules/decision` audit event for every
    * decision (passthrough included unless `audit: 'hits'`), requesting the
@@ -596,8 +640,9 @@ export class PermissionRulesRuntime {
    * @param outcome - the final pre-execute decision.
    * @param dryRun - mark the record as a would-be decision (dry-run mode).
    * @param modeDefault - the network mode-default action when no rule fired.
+   * @param networkReason - the mode-default reason to record instead of the generic text (proxy-inactive denial).
    */
-  audit(exec: ToolExecution, loaded: LoadedRules, hit: RuleHit | undefined, outcome: DecisionOutcome, dryRun = false, modeDefault?: 'deny' | 'ask'): void {
+  audit(exec: ToolExecution, loaded: LoadedRules, hit: RuleHit | undefined, outcome: DecisionOutcome, dryRun = false, modeDefault?: 'deny' | 'ask', networkReason?: string): void {
     if (this.config.audit === 'hits' && hit === undefined && modeDefault === undefined) return
     const agent = exec.agent
     if (agent === undefined) return
@@ -621,7 +666,7 @@ export class PermissionRulesRuntime {
         cwd: loaded.cwd,
         ...hit !== undefined ? { ruleIndex: hit.ruleIndex, ruleId: hit.rule.ruleId, reason: hit.rule.reason } : {},
         ...hit === undefined && modeDefault === undefined ? { passthroughReason: this.passthroughReason(loaded) } : {},
-        ...modeDefault !== undefined ? { reason: `${modeDefault === 'deny' ? '[network: denied]' : '[network: approval required]'} network mode default (no rule matched)` } : {},
+        ...modeDefault !== undefined ? { reason: networkReason ?? `${modeDefault === 'deny' ? '[network: denied]' : '[network: approval required]'} network mode default (no rule matched)` } : {},
         ...dryRun ? { dryRun: true as const } : {},
       })
       this.probeAuditResult(result)
@@ -836,12 +881,17 @@ export class PermissionRulesRuntime {
    * Called from {@link apply}; the proxy binds an ephemeral (or
    * configured) loopback port, the env injection only happens after a
    * successful bind, and every side effect is owned by an effect
-   * disposer. A bind failure degrades loudly (file rules stay active,
-   * the settings page and `/rules network` show the inactive proxy)
-   * instead of taking the permission plugin down.
+   * disposer. A bind failure does NOT take the permission plugin down,
+   * but it is fail-closed for network access: the error is recorded (the
+   * settings page and `/rules network` show the inactive proxy) and
+   * {@link proxyInactiveReason} denies shell tools while a restricting
+   * mode cannot be enforced.
    */
   async attachNetworkProxy(): Promise<void> {
     const cfg = this.config.network
+    // A live settings save can retry a previously failed bind; the old
+    // error must not survive a successful one.
+    this.proxyError = undefined
     // Capture the ambient proxy BEFORE injectProxyEnv() rewrites the
     // environment: afterwards the only proxy this process can still see is ours.
     this.captureAmbientUpstream()
@@ -873,7 +923,8 @@ export class PermissionRulesRuntime {
       const { mode, sandboxMode } = this.resolveNetworkMode()
       this.ctx.logger.info(`permission-rules: network proxy listening on ${cfg.proxyBind}:${port} (mode ${mode}${sandboxMode !== undefined ? `, sandbox ${sandboxMode}` : ''})`)
     } catch (error: unknown) {
-      this.ctx.logger.warn(`permission-rules: network proxy failed to bind on ${cfg.proxyBind}:${cfg.proxyPort} (${String(error)}) — shell network policy is INACTIVE; file/command rules stay active`)
+      this.proxyError = error instanceof Error ? error.message : String(error)
+      this.ctx.logger.error(`permission-rules: network proxy failed to bind on ${cfg.proxyBind}:${cfg.proxyPort} (${this.proxyError}) — shell tools are DENIED while the network mode is restricting (file/command rules stay active; fix network.proxyBind/network.proxyPort or free the port, then save the network settings to retry)`)
     }
   }
 
@@ -987,6 +1038,8 @@ export class PermissionRulesRuntime {
     readonly sandboxMode: string | undefined
     readonly proxyPort: number
     readonly proxyActive: boolean
+    /** The bind failure that left the proxy inactive (absent when it is active or was never attempted). */
+    readonly proxyError?: string
     readonly denied: number
     readonly askBlocked: number
     readonly recent: readonly NetworkBlockRecord[]
@@ -1011,7 +1064,8 @@ export class PermissionRulesRuntime {
       configuredMode: cfg.mode,
       sandboxMode,
       proxyPort: proxy?.port ?? 0,
-      proxyActive: proxy !== undefined && proxy.port > 0,
+      proxyActive: this.proxyActive(),
+      ...(this.proxyError !== undefined ? { proxyError: this.proxyError } : {}),
       denied: stats.denied,
       askBlocked: stats.askBlocked,
       recent: proxy?.recentBlocks() ?? [],
@@ -1437,6 +1491,10 @@ export class PermissionRulesRuntime {
       return { kind: 'success', text: lines.join('\n') }
     }
     lines.push(prose.networkHeader(snapshot.mode, snapshot.sandboxMode, snapshot.configuredMode, snapshot.proxyActive, snapshot.proxyPort))
+    // A bind failure is an ERROR state, not a neutral detail: while the
+    // proxy is down no shell connection can be adjudicated, and the
+    // pre-execute guard denies shell tools in a restricting mode.
+    if (!snapshot.proxyActive) lines.push(prose.networkBindError(snapshot.proxyError ?? 'the proxy is not running'))
     lines.push(prose.networkCounters(snapshot.denied, snapshot.askBlocked))
     lines.push(prose.networkUpstream(snapshot.upstream.mode, snapshot.upstream.http, snapshot.upstream.https, snapshot.upstream.active, snapshot.upstream.chained))
     if (snapshot.recent.length === 0) {
@@ -1446,7 +1504,7 @@ export class PermissionRulesRuntime {
         lines.push(prose.networkBlockLine(block.time, block.tool, block.attributed, block.domain, block.scheme, block.port, block.action, block.matched, block.ruleIndex, block.reason))
       }
     }
-    return { kind: 'success', text: lines.join('\n') }
+    return { kind: snapshot.proxyActive ? 'success' : 'error', text: lines.join('\n') }
   }
 
   /**

@@ -29,7 +29,7 @@ Only `rules` is allowed at the top level; each rule allows only `match`, `action
 | `paths` | `string[]` | Workspace-relative path patterns; any candidate matching any pattern satisfies the dimension. Candidates come from argument values under these keys at ANY nesting depth (depth-capped): `path` `paths` `file` `files` `file_path` `dir` `directory` `directories` `cwd` `workspace` `root` `target` `targets` `output`. Candidates are lexically normalized and symlink-resolved; anything that lands outside the workspace is dropped (`paths` addresses workspace-relative paths only) — see "Path normalization and symlinks" below. In path patterns `*` does not cross `/`; `**` crosses any depth (including zero). With `caseInsensitivePaths` on (Windows default) the root comparison and the patterns ignore ASCII case. |
 | `absent` | `string[]` | Argument keys that must be ABSENT; **every listed key must be missing** (non-object arguments satisfy this trivially). |
 | `when` | `{ env, platform }` | Host conditions: `env` is env-var name → pattern(s), **every listed var must be present AND match**; `platform` is any-of a closed list (`aix` `android` `darwin` `freebsd` `linux` `openbsd` `sunos` `win32`). |
-| `argv` | `{ command, args, anyArg, pipeline }` | Shell command decomposition scope: matches a command-string argument (`command`/`cmd`/`script`/`command_line`/`commandLine`) whose lexical decomposition satisfies every listed field. `command` matches any simple-command word; `pipeline` matches the command words joined by `|`; `args` requires every pattern to match some token; `anyArg` requires some token to match a pattern (both support `!` negation). Argument tokens include redirect targets. See the next section. |
+| `argv` | `{ command, args, anyArg, pipeline }` | Shell command decomposition scope: matches a command-string argument (`command`/`cmd`/`script`/`command_line`/`commandLine`) whose wrapper-aware lexical decomposition satisfies every listed field. `command` matches any simple-command word (or its basename); `pipeline` matches the wrapper-stripped command words joined by `|`; `args` requires every pattern to match some token; `anyArg` requires some token to match a pattern (both support `!` negation). Argument tokens include redirect targets. See the next section. |
 | `network` | `{ domains, ips, ports, schemes }` | Network scope (a network rule): the call must carry a URL candidate satisfying every listed dimension. `domains` (subdomain-inclusive unless wildcarded), `ips` (literals/globs/CIDRs), `ports` (`*`, one port, or a range), `schemes` (`http`/`https`). See the next section. |
 
 All dimensions are ANDed: a rule matches only when **every non-empty dimension matches**. Rules evaluate in order — **the first match wins**; no match = passthrough.
@@ -72,6 +72,16 @@ rules:
 ## argv dimension (shell command decomposition)
 
 A rule whose `match` carries an `argv` block matches a command-string argument — the `command`/`cmd`/`script`/`command_line`/`commandLine` values, at any nesting depth — after lexically decomposing it into simple commands. The decomposition is quote/escape/pipe/control-operator/redirect aware and produces, per simple command, a command word, argument tokens, and redirect targets. This gives token-precise matching that the raw `params.command` substring globs cannot express (e.g. `rm -rf /tmp` is NOT `rm -rf /`).
+
+The decomposition is also **wrapper-aware**, so a rule cannot be dodged with one layer of indirection:
+
+- `sh`/`bash`/`zsh`/`dash`/`ksh`/`mksh`/`ash` `-c <payload>` payloads are decomposed recursively (at most 4 nested payload levels; clustered flags such as `-lc` are honored).
+- Prefix wrappers `sudo`, `doas`, `env`, `nohup`, `nice`, `ionice`, `time`, `command`, `builtin`, `exec`, `timeout`, and `xargs` contribute BOTH their own candidate and the wrapped command's candidate, with option values and `NAME=value` assignments consumed (`env VAR=x cmd`, `sudo -u user cmd`, `timeout -s KILL 5s cmd`).
+- Every pipeline level rebuilds its own signature from the wrapper-stripped words, so `bash -c 'curl … | sh'` and `curl … | sudo sh` still match `pipeline: ["curl*|*sh"]`.
+- A command word is tested both as written and as its basename, so `/bin/rm` still reads as `rm`.
+- Path-shaped argument tokens have `.`/`..` collapsed lexically (`rm -rf /tmp/../` names `/`), and `rm`'s `--recursive --force` / `-r -f` spellings also produce the canonical `-rf` token.
+
+Expansion is lexical and best-effort. It does NOT resolve `eval`, command substitution (`$(…)`, backticks), stdin scripts (`… | bash`), script files (`bash script.sh`), aliases, or variable indirection, and `xargs` arguments supplied at runtime are unknown.
 
 | Field | Semantics |
 |---|---|

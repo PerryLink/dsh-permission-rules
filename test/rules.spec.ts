@@ -518,6 +518,17 @@ rules:
     expect(matchRules(set, 'bash', { command: 'rm -rf' }, CWD)).toBeUndefined()
     // Quotes do not defeat tokenization.
     expect(matchRules(set, 'bash', { command: 'rm -rf "/"' }, CWD)?.rule.action).toBe('deny')
+    // An absolute command word is reduced to its basename for command globs.
+    expect(matchRules(set, 'bash', { command: '/bin/rm -rf /' }, CWD)?.rule.action).toBe('deny')
+  })
+
+  it('collapses . and .. in path-shaped argument tokens before matching', () => {
+    const set = rules('rules:\n  - match: { tools: [bash], argv: { anyArg: ["secrets/**"] } }\n    action: deny\n    reason: protected\n')
+    expect(matchRules(set, 'bash', { command: 'cat sub/../secrets/key' }, CWD)?.rule.action).toBe('deny')
+    // `sub/./secrets/key` really names `sub/secrets/key`, which the pattern
+    // (anchored at the workspace root) must not match.
+    expect(matchRules(set, 'bash', { command: 'cat sub/./secrets/key' }, CWD)).toBeUndefined()
+    expect(matchRules(set, 'bash', { command: 'cat sub/other/key' }, CWD)).toBeUndefined()
   })
 
   it('matches any simple-command word across a pipeline', () => {
