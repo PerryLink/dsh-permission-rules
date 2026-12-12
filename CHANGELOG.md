@@ -369,9 +369,18 @@
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-12
+
 ### Fixed
 
+- **The pinned `0.3.0-alpha.1` peer is classified as an unmarked-audit host, so session-log audit degrades before the first append instead of writing one unmarked row.** `Session.append` on the `0.3` line still reads only `opts[0].sourceEventSeqs`/`opts[0].surfaceOp` and freezes the envelope to `{ type, seq, time, data, ...surfaceMetadata }` (verified on the published `0.3.0-alpha.1` package), exactly like the `0.2` prerelease lines, so `isUnmarkedHostVersion` now marks `0.3.x-alpha.*`/`0.3.x-rc.*` unsafe alongside them; STABLE `0.2.x`/`0.3.x` releases stay probe-settled, so a restored marker surface is still adopted without a new release.
+
 - **Path matching could be bypassed with `..` and symlinks (security).** `normalizeWorkspacePath` now collapses `.`/`..` lexically and drops every candidate whose collapsed form lies outside the workspace — including a relative `../shared/x`, which previously stayed matchable as-is. `matchPaths` additionally resolves each existing candidate through `fs.realpathSync.native` (try/catch; one probe per candidate per evaluation; the deepest existing ancestor is resolved and the missing tail re-appended for not-yet-created `write`/`edit` targets) and tests the real spelling too, dropping it when it leaves the workspace. So `paths: ["secrets/**"]` now denies `read({path: "sub/../secrets/key"})` and `read({path: "link/key"})` with `link -> secrets`, and a failed probe falls back to the lexical path. Matching is still a pre-execute check: the filesystem can change between the decision and the actual I/O (TOCTOU), and paths outside the workspace are not addressable by `paths` rules.
+
+### Changed
+
+- **Compatibility: verify against DeepSeek Harness `0.3.0-alpha.1`.** devDependencies move to `0.3.0-alpha.1` (cordis `4.2.0-alpha.4`, schemastery `3.20.0-alpha.4`), `dshWorkshop.compatibility.dshVersions` gains that host line, and the README verification stamps are refreshed.
+- **The test harness mounts `PersistedSessionDataService` before the projection registry and binds `ArraySessionData` to `ctx.sessionData` (the 0.3.0 session-data service binding).** Without the provider the registry, `SystemPrompt`, `ToolRuntime` and `ApprovalService` all stay pending, so the approval-chain integration specs never published `ctx.approval`.
 
 ## v0.8.9 - 2026-12-05
 

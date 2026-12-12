@@ -43,7 +43,12 @@ const configRequire = createRequire(resolve(import.meta.dirname, '../package.jso
  */
 function createLiveSession(ctx, id, options = {}) {
   const header = options.header ?? buildSessionHeader(id, options.meta)
-  const data = new ArraySessionData(checkSessionLog(id, header, options.seed, options.inheritedEventCount, 'snapshot'))
+  // 0.3.0: array data binds the `sessionData` service that creates it; the
+  // composition mounts session-data-persisted before the projection registry.
+  const data = new ArraySessionData(
+    checkSessionLog(id, header, options.seed, options.inheritedEventCount, 'snapshot'),
+    ctx.sessionData,
+  )
   const session = ctx.sessions.prepare(data, { mode: 'create' })
   ctx.effect(function* () {
     yield ctx.sessions.enter(session)

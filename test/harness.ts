@@ -20,6 +20,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { buildSessionHeader, checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionHeaderMeta, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SubagentRun, SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -142,7 +143,11 @@ export interface LiveSessionOptions {
  */
 export function createLiveSession(ctx: Context, id: SessionId, options: LiveSessionOptions = {}): Session {
   const header = options.header ?? buildSessionHeader(id, options.meta)
-  const data = new ArraySessionData(checkSessionLog(id, header, options.seed, options.inheritedEventCount, 'snapshot'))
+  // 0.3.0: array data binds the `sessionData` service that creates it.
+  const data = new ArraySessionData(
+    checkSessionLog(id, header, options.seed, options.inheritedEventCount, 'snapshot'),
+    ctx.sessionData,
+  )
   const session = ctx.sessions.prepare(data, { mode: 'create' })
   ctx.effect(function* () {
     yield ctx.sessions.enter(session)
@@ -179,6 +184,11 @@ export async function mountHarness(
   const cwd = options.cwd ?? tempWorkspace()
   const ctx = new Context()
   await ctx.plugin(SessionStore)
+  // 0.3.0: the projection registry injects `sessionData` and stays pending
+  // without a provider, which would also keep `ctx.approval` unpublished.
+  // The host composition order is session → session-data → projections →
+  // approval.
+  await ctx.plugin(PersistedSessionDataService)
   // The projection registry backs the 0.2.2 approval seam: ApprovalService
   // injects `sessionProjections` (its policy/turnOpen state is a projection),
   // so mounting the service without the registry leaves `ctx.approval`
