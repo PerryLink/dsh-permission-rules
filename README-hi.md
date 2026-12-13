@@ -45,9 +45,9 @@ dsh plugin --profile <name> add dsh-permission-rules
   <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%" alt="dsh-permission-rules संरचना: टूल कॉल और शेल आउटबाउंड दो चैनल एक क्रमबद्ध नियम श्रृंखला में मिलते हैं, फिर टूल-कॉल और नेटवर्क-आउटबाउंड निर्णयों में बँटते हैं, और दो केवल-लॉग ऑडिट घटनाओं पर समाप्त होते हैं">
 </picture>
 
-![dsh-permission-rules का असली टर्मिनल रन](https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-demo.gif)
+![dsh-permission-rules का इलस्ट्रेटिव टर्मिनल-आउटपुट रेंडर](https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-demo.gif)
 
-*इस रिपॉज़िटरी में दर्ज असली रन का एनिमेटेड रीप्ले।*
+*इलस्ट्रेटिव मॉकअप: इस रिपॉज़िटरी में असली कमांड आउटपुट से रेंडर किए गए एनिमेटेड फ़्रेम (स्क्रीनशॉट नहीं)।*
 
 *संरचना: दो चैनल (टूल कॉल / शेल आउटबाउंड) एक क्रमबद्ध नियम श्रृंखला में मिलते हैं — पहला मेल जीतता है — फिर टूल-कॉल और नेटवर्क-आउटबाउंड निर्णयों में बँटते हैं, और दो केवल-लॉग ऑडिट घटनाओं पर समाप्त होते हैं।*
 

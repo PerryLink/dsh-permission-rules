@@ -3,12 +3,14 @@
     "path": "docs/assets/dsh-permission-rules-hero.png",
     "kind": "hero",
     "alt": "dsh-permission-rules build output",
-    "caption": "Real dsh-permission-rules build."
+    "caption": "Illustrative mockup: rendered from dsh-permission-rules build.",
+    "illustrative": true
   },
   {
     "path": "docs/assets/dsh-permission-rules-demo.gif",
     "kind": "demo",
     "alt": "Animated dsh-permission-rules terminal session",
-    "caption": "The same run, assembled line by line."
+    "caption": "Illustrative mockup: The same run, assembled line by line.",
+    "illustrative": true
   }
 ]

@@ -7,7 +7,7 @@
 
 # dsh-permission-rules
 
-Current version `0.8.12`.
+Current version `0.8.13`.
 
 **Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.**
 
@@ -138,9 +138,9 @@ Every hit **and** every passthrough is audit-logged as a `permissionRules/decisi
 
 ### Examples
 
-![dsh-permission-rules: real terminal run](https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-demo.gif)
+![dsh-permission-rules: illustrative terminal-output render](https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-demo.gif)
 
-*Animated replay of a real run recorded in this repository.*
+*Illustrative mockup: animated frames rendered from the real command output in this repository (not a screenshot).*
 
 These are the plugin's real entry points; install once, then call one.
 
