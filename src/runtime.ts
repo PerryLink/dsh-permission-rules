@@ -84,6 +84,12 @@ interface InFlightShell {
   readonly callId: unknown
   readonly startedAt: number
   readonly agent?: ToolExecution['agent']
+  /** The attributed tool's own name (see {@link NetworkBlockRecord.toolName}). */
+  readonly toolName: string
+  /** The key argument of the call, truncated to {@link TOOL_ARGS_LIMIT} characters. */
+  readonly toolArgs?: string
+  /** The attributed session's title, when the host's `sessionTitle` service has one. */
+  readonly sessionTitle?: string
 }
 
 /** The network-capable tools whose unlisted calls fall back to the mode default at `tools/pre-execute`. */
@@ -91,6 +97,13 @@ const WEB_TOOLS: readonly string[] = ['web_fetch', 'web_search']
 
 /** Stale in-flight entries are dropped after this many milliseconds (attribution is best-effort). */
 const IN_FLIGHT_TTL_MS = 10 * 60 * 1000
+
+/**
+ * Cap on the recorded key-argument text. A block record is kept in the proxy's
+ * recent-block ring and handed to the `onBlock` bridge; a whole shell command
+ * line or a serialized argument bag must not ride along unbounded.
+ */
+const TOOL_ARGS_LIMIT = 200
 
 /**
  * Chokidar polling interval used when the watched path lives on a filesystem
@@ -808,7 +821,17 @@ export class PermissionRulesRuntime {
 
   /** Mark one delegated shell execution as in-flight (newest attribution wins). */
   private markShell(exec: ToolExecution): void {
-    this.inFlight.set(String(exec.callId), { tool: exec.name, callId: exec.callId, startedAt: Date.now(), agent: exec.agent })
+    const toolArgs = extractToolArgs(exec)
+    const sessionTitle = this.getSessionTitle(exec.agent)
+    this.inFlight.set(String(exec.callId), {
+      tool: exec.name,
+      callId: exec.callId,
+      startedAt: Date.now(),
+      agent: exec.agent,
+      toolName: exec.name,
+      ...(toolArgs !== undefined ? { toolArgs } : {}),
+      ...(sessionTitle !== undefined ? { sessionTitle } : {}),
+    })
   }
 
   /** Drop one shell execution when it settles. */
@@ -830,9 +853,30 @@ export class PermissionRulesRuntime {
     if (newest === undefined) return undefined
     return {
       tool: newest.tool,
+      toolName: newest.toolName,
       ...(newest.callId !== undefined ? { callId: newest.callId as CallId } : {}),
       ...(newest.agent !== undefined ? { agent: newest.agent } : {}),
+      ...(newest.toolArgs !== undefined ? { toolArgs: newest.toolArgs } : {}),
+      ...(newest.sessionTitle !== undefined ? { sessionTitle: newest.sessionTitle } : {}),
     }
+  }
+
+  /**
+   * The attributed session's title, when the host mounts the optional
+   * `sessionTitle` service and it has already produced one. Probed through
+   * `ctx.get` (like the sandbox-policy service) so hosts that predate the
+   * service stay unaffected instead of failing to mount; title generation is
+   * asynchronous, so an attributed block can legitimately have none.
+   * @param agent - the attributed agent, or undefined for an agentless call.
+   * @returns the title, or undefined when unavailable.
+   */
+  private getSessionTitle(agent: ToolExecution['agent']): string | undefined {
+    if (agent === undefined) return undefined
+    const titles = this.ctx.get('sessionTitle') as
+      | { get?: (session: unknown) => { title?: string } | undefined }
+      | undefined
+    const title = titles?.get?.(agent.session)?.title
+    return typeof title === 'string' && title.length > 0 ? title : undefined
   }
 
   /**
@@ -1995,4 +2039,35 @@ function nextToken(text: string): { token: string; rest: string } | undefined {
   let end = i
   while (end < text.length && !/\s/.test(text[end] as string)) end += 1
   return { token: text.slice(i, end), rest: text.slice(end) }
+}
+
+/**
+ * The key argument of one tool execution, for
+ * {@link NetworkBlockRecord.toolArgs}: the shell command line (the raw
+ * command, wrapper prefixes included, exactly as the model sent it), the web
+ * tool's `url`, or a compact JSON rendering of the argument bag, capped at
+ * {@link TOOL_ARGS_LIMIT} characters. The value is read from the execution the
+ * runtime already holds — a block record never re-reads the tool's arguments
+ * later, so what it shows is what was in flight when the connection was
+ * blocked. A non-object argument bag (or an unserializable one) records no
+ * argument text rather than raising; attribution is best-effort.
+ * @param exec - the delegated tool execution being marked in flight.
+ * @returns the truncated argument text, or undefined when none is usable.
+ */
+function extractToolArgs(exec: ToolExecution): string | undefined {
+  const args = exec.arguments
+  if (typeof args !== 'object' || args === null) return undefined
+  const record = args as Record<string, unknown>
+  const key = record.url ?? record.command
+  let text: string | undefined
+  if (typeof key === 'string') {
+    text = key
+  } else {
+    const rendered = JSON.stringify(record)
+    if (typeof rendered !== 'string') return undefined
+    text = rendered
+  }
+  const value = text.trim()
+  if (value === '') return undefined
+  return value.length > TOOL_ARGS_LIMIT ? `${value.slice(0, TOOL_ARGS_LIMIT - 1)}…` : value
 }

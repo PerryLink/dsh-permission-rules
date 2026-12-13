@@ -369,6 +369,12 @@
 
 ## [Unreleased]
 
+## [0.8.15] - 2026-12-13
+
+### Added
+
+- **Proxy block records expose the attributed tool's name, key argument and session title (#52).** `NetworkBlockRecord` gains three optional, additive fields filled from the newest in-flight shell execution: `toolName` (the attributed tool's own name, alongside the existing `tool`), `toolArgs` (the raw shell command line — wrapper prefixes included exactly as the model sent it — a web tool's `url`, or a compact JSON rendering, truncated to 200 characters) and `sessionTitle` (the host `sessionTitle` service's title once one has been generated; hosts without that service leave it unset). A network-allow prompt bridge can therefore show *which tool, doing what, in which session* in its prompt without re-reading the tool's arguments after the block. The fields are optional and additive: existing consumers ignore them, stored logs need no migration, and an unattributed (host-level) block still carries none of them.
+
 ## [0.8.14] - 2026-12-13
 
 ### Changed
@@ -736,4 +742,3 @@ Adds the versioned five-language **interoperability declaration** to the READMEs
 ### Docs
 
 - Refresh the five-language README compatibility baseline to `dsh-v0.1.5-alpha.1` (verified 2026-09-09).
-

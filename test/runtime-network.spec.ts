@@ -155,6 +155,55 @@ describe('proxy-layer blocks with attribution audit', () => {
     expect(events).toHaveLength(1)
     expect(events[0]?.data).toMatchObject({ kind: 'block', tool: 'bash', attributed: true, domain: 'denied.example', action: 'deny', mode: 'deny-all', matched: false })
     expect(runtime.networkSnapshot().denied).toBe(1)
+    // The in-memory record carries the attribution extras: the tool's own name
+    // and the key argument the in-flight execution held. No `sessionTitle`
+    // service is mounted here, so that optional field stays absent.
+    const record = runtime.networkSnapshot().recent[0]
+    expect(record).toMatchObject({ tool: 'bash', toolName: 'bash', toolArgs: 'sleep 1', attributed: true })
+    expect(record).not.toHaveProperty('sessionTitle')
+  })
+
+  it('exposes the session title, keeping a wrapper-prefixed command verbatim in toolArgs', async () => {
+    const cwd = tempWorkspace()
+    writeRules(cwd, 'rules:\n  - match: { tools: [bash], network: { domains: [blocked.example] } }\n    action: deny\n    reason: known-bad host\n')
+    const harness = await mountNetwork({ mode: 'deny-all' }, { cwd })
+    try {
+      harness.ctx.provide('sessionTitle', { get: (session: unknown) => (session === harness.session ? { title: '发票核对会话' } : undefined) } as never)
+      // Wrapper-aware argv matching still fires on this line (`sudo curl` is
+      // unwrapped for matching): the tool call is denied BEFORE dispatch, so
+      // the new attribution path must not change that seam.
+      const denied = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'sudo curl -sS http://blocked.example/x' }, agent: harness.agent }))
+      expect(denied.kind).toBe('deny')
+      // A second, allowed wrapper-prefixed call stays in flight for proxy
+      // attribution. The record keeps the RAW command line as the model sent
+      // it — wrappers included — which is what a permission prompt should show.
+      const command = 'sudo curl -sS http://attributed.example/x'
+      await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command }, agent: harness.agent }))
+      const runtime = runtimeOf(harness)
+      const result = await proxyGet(runtime.networkSnapshot().proxyPort, 'http://attributed.example/x')
+      expect(result.status).toBe(403)
+      expect(runtime.networkSnapshot().recent[0]).toMatchObject({
+        tool: 'bash',
+        toolName: 'bash',
+        toolArgs: command,
+        sessionTitle: '发票核对会话',
+        attributed: true,
+      })
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('truncates the recorded key argument at 200 characters', async () => {
+    const harness = await mountNetwork({ mode: 'deny-all' })
+    const command = `curl ${'a'.repeat(400)}`
+    await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command }, agent: harness.agent }))
+    const runtime = runtimeOf(harness)
+    await proxyGet(runtime.networkSnapshot().proxyPort, 'http://denied.example/')
+    const toolArgs = runtime.networkSnapshot().recent[0]?.toolArgs
+    expect(toolArgs).toHaveLength(200)
+    expect(toolArgs?.endsWith('…')).toBe(true)
+    expect(toolArgs).toBe(`${command.slice(0, 199)}…`)
   })
 })
 

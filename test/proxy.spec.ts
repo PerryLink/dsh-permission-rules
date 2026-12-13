@@ -252,8 +252,53 @@ describe('plain-HTTP proxying', () => {
       expect(result.body).toContain('[network: denied by rule 4] no mirrors')
       expect(blocks).toHaveLength(1)
       expect(blocks[0]).toMatchObject({ tool: 'bash', attributed: true, action: 'deny', mode: 'deny-all', matched: true, ruleIndex: 3 })
+      // The attribution extras are OPTIONAL: an attribution that carries only the
+      // tool name must not fabricate them on the record.
+      expect(blocks[0]).not.toHaveProperty('toolName')
+      expect(blocks[0]).not.toHaveProperty('toolArgs')
+      expect(blocks[0]).not.toHaveProperty('sessionTitle')
       expect(proxy.blockStats()).toEqual({ denied: 1, askBlocked: 0 })
       expect(proxy.recentBlocks()).toHaveLength(1)
+    } finally {
+      await proxy.close()
+      await upstream.close()
+    }
+  })
+
+  it('records the attributed tool name, key arguments and session title on the block', async () => {
+    const upstream = await origin()
+    const blocks: NetworkBlockRecord[] = []
+    const decide = (): NetworkDecision => ({ action: 'ask', matched: false, mode: 'whitelist' })
+    const proxy = await startProxy(decide, {
+      attribution: () => ({
+        tool: 'pwsh',
+        toolName: 'pwsh',
+        toolArgs: 'Invoke-WebRequest -Uri http://127.0.0.1/x',
+        sessionTitle: 'Release smoke test',
+      }),
+      onBlock: record => blocks.push(record),
+    })
+    try {
+      const result = await viaProxy(proxy.port, `http://127.0.0.1:${upstream.port}/x`)
+      expect(result.status).toBe(403)
+      expect(blocks).toHaveLength(1)
+      expect(blocks[0]).toMatchObject({
+        tool: 'pwsh',
+        attributed: true,
+        action: 'ask',
+        mode: 'whitelist',
+        toolName: 'pwsh',
+        toolArgs: 'Invoke-WebRequest -Uri http://127.0.0.1/x',
+        sessionTitle: 'Release smoke test',
+      })
+      // `recentBlocks()` hands out the SAME record the onBlock hook saw — a
+      // consumer of either surface (the network-allow prompt bridge) reads the
+      // same three fields.
+      expect(proxy.recentBlocks()[0]).toMatchObject({
+        toolName: 'pwsh',
+        toolArgs: 'Invoke-WebRequest -Uri http://127.0.0.1/x',
+        sessionTitle: 'Release smoke test',
+      })
     } finally {
       await proxy.close()
       await upstream.close()

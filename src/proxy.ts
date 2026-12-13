@@ -124,6 +124,29 @@ export interface NetworkBlockRecord {
    * leaves it unset.
    */
   readonly cwd?: string
+  /**
+   * The attributed tool's own name — the same value as {@link tool} for an
+   * attributed block, surfaced under its own key so a consumer that bridges
+   * this record into a user-facing prompt (the network-allow toast) does not
+   * have to know that `tool` doubles as the attribution field. Unset for an
+   * unattributed (host-level) block, like every other attributed field.
+   */
+  readonly toolName?: string
+  /**
+   * The key argument of the attributed call, truncated by the runtime: the
+   * shell command line, the web tool's `url`, or a compact JSON rendering.
+   * Only attribution data the runtime already holds — the record never reads
+   * the tool's arguments again later, so it cannot be spoofed by what the
+   * model sends after the block. Unset when the call has no usable argument
+   * or the block is unattributed.
+   */
+  readonly toolArgs?: string
+  /**
+   * The attributed session's title, when the host mounts a `sessionTitle`
+   * service and has produced one. Title generation is asynchronous and
+   * optional, so an attributed block can legitimately leave this unset.
+   */
+  readonly sessionTitle?: string
 }
 
 /** Cumulative proxy-layer block counters. */
@@ -136,6 +159,12 @@ export interface NetworkStats {
 export interface ProxyAttribution {
   readonly tool: string
   readonly callId?: CallId
+  /** The attributed tool's own name (see {@link NetworkBlockRecord.toolName}). */
+  readonly toolName?: string
+  /** The key argument the attribution recorded (see {@link NetworkBlockRecord.toolArgs}). */
+  readonly toolArgs?: string
+  /** The attributed session's title, when available (see {@link NetworkBlockRecord.sessionTitle}). */
+  readonly sessionTitle?: string
   readonly agent?: {
     readonly session: {
       /** The session header the block's workspace is read from. */
@@ -517,6 +546,9 @@ export class NetworkProxy {
       ...(decision.ruleIndex !== undefined ? { ruleIndex: decision.ruleIndex } : {}),
       ...(decision.rule !== undefined ? { reason: decision.rule.reason } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
+      ...(attribution?.toolName !== undefined ? { toolName: attribution.toolName } : {}),
+      ...(attribution?.toolArgs !== undefined ? { toolArgs: attribution.toolArgs } : {}),
+      ...(attribution?.sessionTitle !== undefined ? { sessionTitle: attribution.sessionTitle } : {}),
     }
     if (record.action === 'deny') this.stats.denied += 1
     else this.stats.askBlocked += 1
