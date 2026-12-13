@@ -1,10 +1,19 @@
 [
   {
-    "path": "docs/assets/dsh-permission-rules-hero.png",
+    "path": "docs/assets/dsh-permission-rules-hero-real.png",
     "kind": "hero",
-    "alt": "dsh-permission-rules build output",
-    "caption": "Illustrative mockup: rendered from dsh-permission-rules build.",
-    "illustrative": true
+    "real": true,
+    "capturedAt": "2026-12-13",
+    "dshVersion": "dsh-v0.3.0-rc.1",
+    "alt": "Real screenshot: the dsh-permission-rules Settings → Permission Rules page in the DeepSeek Harness Web UI — network policy (whitelist mode, local proxy port), one real ask-blocked connection, and the rule editor loaded from .dsh/rules.yaml",
+    "caption": "Real screenshot: DeepSeek Harness dsh-v0.3.0-rc.1 Web UI → Settings → Permission Rules, showing a live whitelist-mode proxy, 1 ask-blocked connection and the rule editor loaded from ./.dsh/rules.yaml.",
+    "assertions": [
+      "Settings dialog visible with Permission Rules nav active",
+      "Network policy: whitelist mode, proxy active on 127.0.0.1",
+      "Blocks: 0 denied · 1 ask-blocked",
+      "Recent blocks: one row for http://blocked.invalid:80 (mode default, ask)",
+      "Rule editor: 1027-char chain from ./.dsh/rules.yaml"
+    ]
   },
   {
     "path": "docs/assets/dsh-permission-rules-demo.gif",

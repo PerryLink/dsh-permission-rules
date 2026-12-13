@@ -369,6 +369,12 @@
 
 ## [Unreleased]
 
+## [0.8.14] - 2026-12-13
+
+### Changed
+
+- **README hero is now a real screenshot of the shipped Settings page.** Five-language READMEs replace the rendered illustrative hero banner with `docs/assets/dsh-permission-rules-hero-real.png` (1440×900), captured on 2026-12-13 from the DeepSeek Harness `dsh-v0.3.0-rc.1` Web UI at Settings → Permission Rules, showing a live whitelist-mode proxy, one real ask-blocked connection produced by a shell `curl`, and the rule editor loaded from `./.dsh/rules.yaml`. Alt text and captions now state it is a screenshot, and `capture.json`/`screenshots.json` record `real: true`, the capture command, viewport, selectors and assertions. The previous illustrative banners are retained under `docs/assets/` as archived mockups. No code or API change.
+
 ## [0.8.13] - 2026-12-13
 
 ### Changed

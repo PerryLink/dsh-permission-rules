@@ -1,9 +1,8 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-dark.webp">
-  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-light.webp" width="100%" alt="dsh-permission-rules का निर्णय लेजर: क्रमबद्ध नियम श्रृंखला का पहला मेल, उसका deny निर्णय कार्ड, और शेल आउटबाउंड के लिए प्रॉक्सी पट्टी">
-</picture>
+<img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-real.png" width="100%" alt="वास्तविक स्क्रीनशॉट: DeepSeek Harness Web UI में dsh-permission-rules का Settings → Permission Rules पृष्ठ — नेटवर्क नीति (whitelist मोड, स्थानीय प्रॉक्सी पोर्ट), एक वास्तविक ask-ब्लॉक कनेक्शन, और .dsh/rules.yaml से लोड हुआ नियम संपादक">
+
+<sub>DeepSeek Harness <code>dsh-v0.3.0-rc.1</code> Web UI (2026-12-13) के Settings → Permission Rules पृष्ठ का वास्तविक स्क्रीनशॉट, कोई रेंडर किया गया मॉकअप नहीं। कैप्चर कमांड, सिलेक्टर और एसर्शन <a href="capture.json">capture.json</a> में हैं; पुराने इलस्ट्रेटिव बैनर <code>docs/assets/</code> में संग्रहीत रहते हैं।</sub>
 
 # dsh-permission-rules
 
@@ -383,7 +382,7 @@ pnpm run pack:check     # build + pack (the published artifact)
 node scripts/check-readme-sync.mjs   # पाँच-भाषा README सिंक द्वार (CI में भी)
 ```
 
-हेडलेस end-to-end सत्यापन रिकॉर्ड [VERIFICATION.md](VERIFICATION.md) में देखें। README चित्र [`scripts/gen-readme-assets.py`](scripts/gen-readme-assets.py) से प्रोग्रामेटिक रूप से बनते हैं (Pillow 1440×576 के zh/en और light/dark hero बैनर बनाता है; 1100×660 की हस्तलिखित dual-channel SVG संरचना आकृति है) और दोबारा चलाना सुरक्षित है।
+हेडलेस end-to-end सत्यापन रिकॉर्ड [VERIFICATION.md](VERIFICATION.md) में देखें। README की मुख्य छवि 2026-12-13 को चल रहे DeepSeek Harness `dsh-v0.3.0-rc.1` Web UI से लिया गया **वास्तविक स्क्रीनशॉट** है (कैप्चर कमांड, सिलेक्टर और एसर्शन [`capture.json`](capture.json)/[`screenshots.json`](screenshots.json) में हैं); शेष चित्र अब भी [`scripts/gen-readme-assets.py`](scripts/gen-readme-assets.py) से प्रोग्रामेटिक रूप से बनते हैं (जैसे 1100×660 की हस्तलिखित dual-channel SVG संरचना आकृति) और दोबारा चलाना सुरक्षित है। पुराने इलस्ट्रेटिव hero बैनर `docs/assets/` में संग्रहीत रहते हैं और अब संदर्भित नहीं हैं।
 
 Topics: `dsh`, `dsh-plugin`, `deepseek-harness`, `permission`, `policy`, `allow-deny-ask`, `approval`, `safety`, `network`, `network-policy`, `proxy`
 

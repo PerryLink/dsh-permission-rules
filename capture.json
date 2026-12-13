@@ -1,18 +1,59 @@
 {
   "schema": "dsh-capture/v1",
   "repository": "dsh-permission-rules",
-  "storyboard": [
-    "$ pnpm run build"
+  "kind": "real-screenshot",
+  "real": true,
+  "capturedAt": "2026-12-13",
+  "dshVersion": "dsh-v0.3.0-rc.1",
+  "surface": "Settings -> Permission Rules (settings.section, id permission-rules)",
+  "command": [
+    "DSH_HOME=$(mktemp -d /tmp/dsh-capture-XXXX) dsh plugin --profile web add <path-to-this-checkout>",
+    "DSH_HOME=<the-same-temp-dir> dsh web --no-open --port 3135",
+    "node capture.mjs  # Playwright Chromium 1440x900 --no-sandbox, token URL parsed from the start log and never recorded"
   ],
-  "commands": [
-    "pnpm run build"
-  ],
-  "renderer": "plugins/_archive/growth/2026-10-17/asset-tools/render.mjs",
-  "size": {
-    "hero": "1280x720",
-    "gif": "960x540",
-    "gifSeconds": 4
+  "environment": {
+    "dsh": "DeepSeek Harness 0.3.0-rc.1 local build (web UI footer: 0.3.0-rc.1-bb6cdc3-dirty)",
+    "home": "isolated temporary DSH_HOME; the host profile and user session data were not touched",
+    "browser": "Chromium 149 / Playwright 1.61.1, headless, --no-sandbox",
+    "viewport": "1440x900, deviceScaleFactor 1",
+    "theme": "light (default)"
   },
-  "illustrative": true,
-  "illustrativeNote": "Images are illustrative mockups rendered from real command output, not screenshots."
+  "storyboard": [
+    "goto the tokenized web URL and dismiss the first-run Preview Notice (Continue)",
+    "open a session in the capture workspace (its .dsh/rules.yaml chain is a real project rule file)",
+    "run a real shell command from the session terminal: curl -sS -m 6 http://blocked.invalid/ -- the plugin's proxy records an ask-blocked connection",
+    "open Settings via the account menu (menuitem Settings) -> nav row Permission Rules",
+    "click Load so the rule editor reads ./.dsh/rules.yaml"
+  ],
+  "selectors": {
+    "settingsDialog": "[role=\"dialog\"][data-shortcut-modal=\"settings\"]",
+    "settingsNav": "[role=\"dialog\"][data-shortcut-modal=\"settings\"] nav button",
+    "permissionRulesNav": "settingsNav button:has-text(\"Permission Rules\")",
+    "sectionHeadings": "dialog div[style*=\"font-weight: 700\"]",
+    "blockTable": "dialog table",
+    "blockRow": "dialog table tr",
+    "ruleFileSelect": "dialog select",
+    "ruleEditor": "dialog textarea",
+    "loadButton": "dialog button:has-text(\"Load\")"
+  },
+  "assertions": [
+    "the Settings dialog is visible and the Permission Rules nav row is the active one (aria-current=true)",
+    "section headings render: Network policy / Recent blocks / Rule editor",
+    "network mode reads \"whitelist (Sandbox preset: workspace-write)\" and the proxy reports a live loopback port",
+    "blocks counter reads \"0 denied · 1 ask-blocked\" -- the one ask-block was produced by the real curl above",
+    "recent-blocks table has exactly one row: target http://blocked.invalid:80, matched \"mode default\", action \"ask\"",
+    "rule file select reads \"./.dsh/rules.yaml\" and the editor textarea holds that file (1027 chars) after Load"
+  ],
+  "assets": {
+    "hero": "docs/assets/dsh-permission-rules-hero-real.png",
+    "heroSize": "1440x900",
+    "heroBytes": 106460,
+    "superseded": [
+      "docs/assets/dsh-permission-rules-hero-en-light.webp",
+      "docs/assets/dsh-permission-rules-hero-en-dark.webp",
+      "docs/assets/dsh-permission-rules-hero-zh-light.webp",
+      "docs/assets/dsh-permission-rules-hero-zh-dark.webp"
+    ],
+    "note": "The superseded banners are kept in docs/assets/ as archived illustrative mockups and are no longer referenced by the READMEs."
+  }
 }

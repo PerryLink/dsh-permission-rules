@@ -1,13 +1,12 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-dark.webp">
-  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-light.webp" width="100%" alt="The dsh-permission-rules decision ledger: the first match in an ordered rule chain, its deny verdict card, and the proxy strip of the shell-egress channel">
-</picture>
+<img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-real.png" width="100%" alt="Real screenshot: the dsh-permission-rules Settings → Permission Rules page in the DeepSeek Harness Web UI — network policy (whitelist mode, local proxy port), one real ask-blocked connection, and the rule editor loaded from .dsh/rules.yaml">
+
+<sub>Real screenshot of the Settings → Permission Rules page in the DeepSeek Harness <code>dsh-v0.3.0-rc.1</code> Web UI (2026-12-13), not a rendered mockup. Capture command, selectors and assertions are in <a href="capture.json">capture.json</a>; the previous illustrative banners remain archived under <code>docs/assets/</code>.</sub>
 
 # dsh-permission-rules
 
-Current version `0.8.13`.
+Current version `0.8.14`.
 
 **Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.**
 
@@ -385,7 +384,7 @@ pnpm run pack:check     # build + pack (the published artifact)
 node scripts/check-readme-sync.mjs   # five-language README sync gate (also in CI)
 ```
 
-See [VERIFICATION.md](VERIFICATION.md) for the headless end-to-end verification record. README images are generated programmatically by [`scripts/gen-readme-assets.py`](scripts/gen-readme-assets.py) (Pillow draws the 1440×576 zh/en light/dark hero banners; a hand-written 1100×660 dual-channel SVG is the structure figure) and are safe to re-run.
+See [VERIFICATION.md](VERIFICATION.md) for the headless end-to-end verification record. The README hero is a **real screenshot** captured on 2026-12-13 from the running DeepSeek Harness `dsh-v0.3.0-rc.1` Web UI (capture command, selectors and assertions in [`capture.json`](capture.json)/[`screenshots.json`](screenshots.json)); the remaining illustrations are still generated programmatically by [`scripts/gen-readme-assets.py`](scripts/gen-readme-assets.py) (e.g. the hand-written 1100×660 dual-channel structure SVG) and are safe to re-run. The previous illustrative hero banners remain archived in `docs/assets/` and are no longer referenced.
 
 Topics: `dsh`, `dsh-plugin`, `deepseek-harness`, `permission`, `policy`, `allow-deny-ask`, `approval`, `safety`, `network`, `network-policy`, `proxy`
 

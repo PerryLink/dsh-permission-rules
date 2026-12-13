@@ -1,9 +1,8 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-dark.webp">
-  <img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-en-light.webp" width="100%" alt="El libro de decisiones de dsh-permission-rules: la primera coincidencia de una cadena de reglas ordenada, su tarjeta de veredicto deny y la franja del proxy para la salida de shell">
-</picture>
+<img src="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-hero-real.png" width="100%" alt="Captura real: la página Settings → Permission Rules de dsh-permission-rules en la Web UI de DeepSeek Harness — política de red (modo whitelist, puerto del proxy local), una conexión real bloqueada como ask y el editor de reglas cargado desde .dsh/rules.yaml">
+
+<sub>Captura real de la página Settings → Permission Rules en la Web UI de DeepSeek Harness <code>dsh-v0.3.0-rc.1</code> (2026-12-13), no un montaje renderizado. El comando de captura, los selectores y las aserciones están en <a href="capture.json">capture.json</a>; los banners ilustrativos anteriores quedan archivados en <code>docs/assets/</code>.</sub>
 
 # dsh-permission-rules
 
@@ -383,7 +382,7 @@ pnpm run pack:check     # build + pack (the published artifact)
 node scripts/check-readme-sync.mjs   # puerta de sincronización de los README en cinco idiomas (también en CI)
 ```
 
-Consulta [VERIFICATION.md](VERIFICATION.md) para el registro de verificación end-to-end sin interfaz. Las imágenes del README se generan programáticamente con [`scripts/gen-readme-assets.py`](scripts/gen-readme-assets.py) (Pillow dibuja los banners hero de 1440×576 en chino/inglés y claro/oscuro; un SVG de 1100×660 dibujado a mano es la figura de estructura) y se pueden volver a ejecutar sin riesgo.
+Consulta [VERIFICATION.md](VERIFICATION.md) para el registro de verificación end-to-end sin interfaz. La imagen principal del README es una **captura real** tomada el 2026-12-13 desde la Web UI en ejecución de DeepSeek Harness `dsh-v0.3.0-rc.1` (comando de captura, selectores y aserciones en [`capture.json`](capture.json)/[`screenshots.json`](screenshots.json)); las demás ilustraciones siguen generándose programáticamente con [`scripts/gen-readme-assets.py`](scripts/gen-readme-assets.py) (p. ej. el SVG de estructura de 1100×660 dibujado a mano) y se pueden volver a ejecutar sin riesgo. Los banners hero ilustrativos anteriores quedan archivados en `docs/assets/` y ya no se referencian.
 
 Topics: `dsh`, `dsh-plugin`, `deepseek-harness`, `permission`, `policy`, `allow-deny-ask`, `approval`, `safety`, `network`, `network-policy`, `proxy`
 
