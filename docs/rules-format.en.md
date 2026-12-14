@@ -45,7 +45,7 @@ So `secrets/**` matches `secrets/key`, `sub/../secrets/key`, and `link/key` (`li
 
 ## network dimension
 
-A rule whose `match` carries a `network` block is a **network rule**. It matches a tool call only when the call carries a URL candidate — a web-tool URL argument (`url`, `endpoint`, `webhook`, …) or a URL embedded in `bash`/`pwsh` command text — that satisfies every listed dimension (AND); at the proxy layer it matches the shell subprocess connection target directly. A rule WITHOUT `network` keeps its file/command behavior exactly as before.
+A rule whose `match` carries a `network` block is a **network rule**. It matches a tool call only when the call carries a URL candidate — a web-tool URL argument (`url`, `endpoint`, `webhook`, …), a URL embedded in `bash`/`pwsh` command text, or a literal URL in `run_code` program text (`code`; concatenated/runtime-constructed targets are not visible) — that satisfies every listed dimension (AND); at the proxy layer it matches the shell subprocess connection target directly. A rule WITHOUT `network` keeps its file/command behavior exactly as before.
 
 | Field | Semantics |
 |---|---|

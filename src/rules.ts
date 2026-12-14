@@ -48,8 +48,12 @@ export const URL_CANDIDATE_KEYS: readonly string[] = [
   'repo',
 ]
 
-/** Top-level argument keys whose string values hold a shell command (URL-scanned for shell tools). */
-const COMMAND_CANDIDATE_KEYS: readonly string[] = ['command', 'cmd', 'script', 'command_line', 'commandLine']
+/**
+ * Argument keys whose string values hold shell command or program code text.
+ * Embedded `http(s)://` substrings are URL-scanned: shell commands
+ * (`bash`/`pwsh`), `run_code` programs (`code`), and script-like payloads.
+ */
+const COMMAND_CANDIDATE_KEYS: readonly string[] = ['command', 'cmd', 'script', 'command_line', 'commandLine', 'code']
 
 /** Platform names a `when.platform` entry may name (Node `process.platform` values). */
 export const PLATFORMS: readonly string[] = ['aix', 'android', 'darwin', 'freebsd', 'linux', 'openbsd', 'sunos', 'win32']
@@ -1315,9 +1319,10 @@ export function isShellTool(toolName: string): boolean {
 /**
  * Collect URL-candidate strings from tool arguments: values under the
  * {@link URL_CANDIDATE_KEYS} at ANY nesting depth (capped like path
- * extraction), plus embedded `http(s)://` substrings of command-shaped
- * arguments (shell command text). Deterministic: own key order, duplicates
- * kept.
+ * extraction), plus embedded `http(s)://` substrings of command/code-shaped
+ * arguments (shell command text, `run_code` program text). Deterministic:
+ * own key order, duplicates kept. Literal URLs only: concatenated or
+ * runtime-constructed targets are not visible to this extractor.
  * @param args - the parsed tool arguments.
  * @returns raw candidate strings, each already an http(s) URL or a bare host.
  */
