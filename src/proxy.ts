@@ -35,6 +35,15 @@ export const PROXY_ENV_NAMES: readonly string[] = ['HTTP_PROXY', 'HTTPS_PROXY', 
 /** NO_PROXY names cleared (or preserved) by the injector. */
 export const NO_PROXY_ENV_NAMES: readonly string[] = ['NO_PROXY', 'no_proxy']
 
+/**
+ * Node's opt-in for its built-in proxy environment support (`fetch`,
+ * `node:http`, `node:https`). Spawned children inherit it at launch, so
+ * setting it alongside the proxy names lets a `node` child route through
+ * this proxy without extra flags. The already-running host process is not
+ * retroactively affected.
+ */
+export const NODE_ENV_PROXY_NAME = 'NODE_USE_ENV_PROXY'
+
 /** How long a chained CONNECT waits for the upstream to answer before it gives up. */
 const UPSTREAM_CONNECT_TIMEOUT_MS = 10_000
 
@@ -617,12 +626,14 @@ function pinnedLookup(addresses: readonly string[]): NonNullable<RequestOptions[
  */
 export function injectProxyEnv(port: number, noProxy: 'clear' | 'preserve'): () => void {
   const previous = new Map<string, string | undefined>()
+  const previousNodeUseEnvProxy = process.env[NODE_ENV_PROXY_NAME]
   const value = `http://127.0.0.1:${port}`
   for (const name of PROXY_ENV_NAMES) previous.set(name, process.env[name])
   if (noProxy === 'clear') {
     for (const name of NO_PROXY_ENV_NAMES) previous.set(name, process.env[name])
   }
   for (const name of PROXY_ENV_NAMES) process.env[name] = value
+  process.env[NODE_ENV_PROXY_NAME] = '1'
   if (noProxy === 'clear') {
     for (const name of NO_PROXY_ENV_NAMES) process.env[name] = ''
   }
@@ -632,6 +643,8 @@ export function injectProxyEnv(port: number, noProxy: 'clear' | 'preserve'): () 
       if (old === undefined) delete process.env[name]
       else process.env[name] = old
     }
+    if (previousNodeUseEnvProxy === undefined) delete process.env[NODE_ENV_PROXY_NAME]
+    else process.env[NODE_ENV_PROXY_NAME] = previousNodeUseEnvProxy
     if (noProxy === 'clear') {
       for (const name of NO_PROXY_ENV_NAMES) {
         const old = previous.get(name)
