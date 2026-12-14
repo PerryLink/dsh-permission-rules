@@ -45,7 +45,7 @@ rules:        # 规则列表，按书写顺序求值；可以省略或为空
 
 ## network 维度
 
-`match` 带 `network` 块的规则是**网络规则**。它只有在调用携带命中每个列出维度（AND）的 URL 候选时才命中——候选来自 web 工具的 URL 参数（`url`、`endpoint`、`webhook` 等）或 `bash`/`pwsh` 命令文本中嵌入的 URL；在代理层则直接对 shell 子进程的连接目标求值。不带 `network` 的规则保持原有文件/命令行为不变。
+`match` 带 `network` 块的规则是**网络规则**。它只有在调用携带命中每个列出维度（AND）的 URL 候选时才命中——候选来自 web 工具的 URL 参数（`url`、`endpoint`、`webhook` 等）、`bash`/`pwsh` 命令文本中嵌入的 URL，或 `run_code` 程序文本（`code` 参数）中的字面量 URL（拼接/运行时构造不在此列）；在代理层则直接对 shell 子进程的连接目标求值。不带 `network` 的规则保持原有文件/命令行为不变。
 
 | 字段 | 语义 |
 |---|---|
