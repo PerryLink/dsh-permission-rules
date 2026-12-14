@@ -10,8 +10,9 @@
 import { createServer, request as httpRequest } from 'node:http'
 import type { Server } from 'node:http'
 import { connect as netConnect, createServer as createNetServer } from 'node:net'
+import { spawn } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NetworkProxy, injectProxyEnv, NO_PROXY_ENV_NAMES, PROXY_ENV_NAMES, readAmbientProxy } from '../src/proxy.ts'
+import { NetworkProxy, injectProxyEnv, NODE_ENV_PROXY_NAME, NO_PROXY_ENV_NAMES, PROXY_ENV_NAMES, readAmbientProxy } from '../src/proxy.ts'
 import type { NetworkBlockRecord, NetworkProxyOptions } from '../src/proxy.ts'
 import { compileRules, parseRulesDocument, targetMatchesNetwork } from '../src/rules.ts'
 import type { CompiledRule } from '../src/rules.ts'
@@ -189,18 +190,20 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  for (const name of [...PROXY_ENV_NAMES, ...NO_PROXY_ENV_NAMES]) delete process.env[name]
+  for (const name of [...PROXY_ENV_NAMES, ...NO_PROXY_ENV_NAMES, NODE_ENV_PROXY_NAME]) delete process.env[name]
 })
 
 describe('proxy environment injection', () => {
   it('sets every proxy variable and the NO_PROXY pair, then restores exactly', () => {
     process.env.HTTP_PROXY = 'http://corp.example:3128'
     process.env.no_proxy = 'internal.example'
+    process.env[NODE_ENV_PROXY_NAME] = '0'
     const restore = injectProxyEnv(48123, 'clear')
     try {
       expect(process.env.HTTP_PROXY).toBe('http://127.0.0.1:48123')
       expect(process.env.https_proxy).toBe('http://127.0.0.1:48123')
       expect(process.env.ALL_PROXY).toBe('http://127.0.0.1:48123')
+      expect(process.env[NODE_ENV_PROXY_NAME]).toBe('1')
       expect(process.env.NO_PROXY).toBe('')
       expect(process.env.no_proxy).toBe('')
     } finally {
@@ -208,6 +211,7 @@ describe('proxy environment injection', () => {
     }
     expect(process.env.HTTP_PROXY).toBe('http://corp.example:3128')
     expect(process.env.no_proxy).toBe('internal.example')
+    expect(process.env[NODE_ENV_PROXY_NAME]).toBe('0')
     expect(process.env.https_proxy).toBeUndefined()
     // On Windows `process.env` is case-insensitive, so NO_PROXY and no_proxy
     // are one variable and restoring the lowercase pair restores the
@@ -222,8 +226,41 @@ describe('proxy environment injection', () => {
   it('preserve mode leaves ambient NO_PROXY untouched', () => {
     process.env.NO_PROXY = 'corp.example'
     const restore = injectProxyEnv(48124, 'preserve')
+    expect(process.env[NODE_ENV_PROXY_NAME]).toBe('1')
     restore()
     expect(process.env.NO_PROXY).toBe('corp.example')
+    expect(process.env[NODE_ENV_PROXY_NAME]).toBeUndefined()
+  })
+
+  it('a spawned Node client honors the injected proxy through NODE_USE_ENV_PROXY', async () => {
+    const proxy = await startProxy(() => ({ action: 'deny', matched: true, mode: 'deny-all', source: '/ws/rules.yaml' }))
+    const restore = injectProxyEnv(proxy.port, 'clear')
+    try {
+      const output = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', `
+          import { get } from 'node:http'
+          get('http://example.invalid/blocked', res => {
+            console.log('STATUS', res.statusCode)
+            res.resume()
+            res.on('end', () => process.exit(0))
+          }).on('error', error => {
+            console.log('ERR', error.message)
+            process.exit(0)
+          })
+        `], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] })
+        let stdout = ''
+        let stderr = ''
+        child.stdout.on('data', chunk => { stdout += chunk })
+        child.stderr.on('data', chunk => { stderr += chunk })
+        child.on('close', code => resolve({ code, stdout, stderr }))
+      })
+      expect(output.code).toBe(0)
+      expect(output.stdout).toMatch(/STATUS 403|ERR/)
+      expect(proxy.recentBlocks().some(block => block.domain === 'example.invalid')).toBe(true)
+    } finally {
+      restore()
+      await proxy.close()
+    }
   })
 })
 
