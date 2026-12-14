@@ -44,6 +44,8 @@ import { PermissionRulesRemoteService } from './remote-service.ts'
 import { attachSettingsSection } from './settings.ts'
 import { isMarkedAuditEvent } from './events.ts'
 import type { AuditAppend, AuditDecision, AuditNetworkBlock, DecisionOutcome, PassthroughReason } from './events.ts'
+import { loadAppendPluginRecord, PLUGIN_RECORD_PREFIX, supportsPluginRecordAudit } from './plugin-record.ts'
+import type { AppendPluginRecord } from './plugin-record.ts'
 
 export const name = 'permission-rules'
 
@@ -659,13 +661,18 @@ export class PermissionRulesRuntime {
     if (this.config.audit === 'hits' && hit === undefined && modeDefault === undefined) return
     const agent = exec.agent
     if (agent === undefined) return
-    if (this.auditSupport === 'unsupported') return
+    const pluginRecord = this.pluginRecordAppender()
+    if (this.auditSupport === 'unsupported' && pluginRecord === null) return
     if (this.auditSupport === 'unknown' && !this.config.allowUnmarkedAudit) {
-      const version = this.peerVersion()
-      if (version === null || isUnmarkedHostVersion(version)) {
-        this.auditSupport = 'unsupported'
-        this.warnUnmarkedAuditHost()
-        return
+      if (pluginRecord !== null) {
+        this.auditSupport = 'supported'
+      } else {
+        const version = this.peerVersion()
+        if (version === null || isUnmarkedHostVersion(version)) {
+          this.auditSupport = 'unsupported'
+          this.warnUnmarkedAuditHost()
+          return
+        }
       }
     }
     try {
@@ -681,8 +688,8 @@ export class PermissionRulesRuntime {
         ...hit === undefined && modeDefault === undefined ? { passthroughReason: this.passthroughReason(loaded) } : {},
         ...modeDefault !== undefined ? { reason: networkReason ?? `${modeDefault === 'deny' ? '[network: denied]' : '[network: approval required]'} network mode default (no rule matched)` } : {},
         ...dryRun ? { dryRun: true as const } : {},
-      })
-      this.probeAuditResult(result)
+      }, pluginRecord)
+      if (pluginRecord === null) this.probeAuditResult(result)
     } catch (error: unknown) {
       this.ctx.logger.warn(`permission-rules: audit append failed: ${String(error)}`)
     }
@@ -714,8 +721,15 @@ export class PermissionRulesRuntime {
     }
   }
 
-  /** Append one audit event through the session surface; the probe seam for host-capability detection. */
-  private appendAudit(agent: NonNullable<ToolExecution['agent']>, data: AuditDecision): unknown {
+  /**
+   * Append one audit event through the session surface. On 0.3.0-rc.2+ hosts
+   * with `appendPluginRecord`, write a marked `plugin:` record; otherwise use
+   * the legacy ignorable append and let the probe decide capability.
+   */
+  private appendAudit(agent: NonNullable<ToolExecution['agent']>, data: AuditDecision, pluginRecord: AppendPluginRecord | null = this.pluginRecordAppender()): unknown {
+    if (pluginRecord !== null) {
+      return pluginRecord(agent.session, `${PLUGIN_RECORD_PREFIX}decision`, data)
+    }
     return (agent.session.append as unknown as AuditAppend)('permissionRules/decision', data, { ignorable: true })
   }
 
@@ -887,13 +901,18 @@ export class PermissionRulesRuntime {
    */
   private auditNetworkBlock(record: NetworkBlockRecord, attribution: ProxyAttribution | undefined): void {
     const agent = attribution?.agent
-    if (agent === undefined || this.auditSupport === 'unsupported') return
+    const pluginRecord = this.pluginRecordAppender()
+    if (agent === undefined || (this.auditSupport === 'unsupported' && pluginRecord === null)) return
     if (this.auditSupport === 'unknown' && !this.config.allowUnmarkedAudit) {
-      const version = this.peerVersion()
-      if (version === null || isUnmarkedHostVersion(version)) {
-        this.auditSupport = 'unsupported'
-        this.warnUnmarkedAuditHost()
-        return
+      if (pluginRecord !== null) {
+        this.auditSupport = 'supported'
+      } else {
+        const version = this.peerVersion()
+        if (version === null || isUnmarkedHostVersion(version)) {
+          this.auditSupport = 'unsupported'
+          this.warnUnmarkedAuditHost()
+          return
+        }
       }
     }
     const data: AuditNetworkBlock = {
@@ -913,8 +932,10 @@ export class PermissionRulesRuntime {
       time: record.time,
     }
     try {
-      const result = (agent.session.append as unknown as (type: 'permissionRules/network', data: AuditNetworkBlock, options?: { ignorable?: true }) => unknown)('permissionRules/network', data, { ignorable: true })
-      this.probeAuditResult(result)
+      const result = pluginRecord !== null
+        ? pluginRecord(agent.session, `${PLUGIN_RECORD_PREFIX}network`, data)
+        : (agent.session.append as unknown as (type: 'permissionRules/network', data: AuditNetworkBlock, options?: { ignorable?: true }) => unknown)('permissionRules/network', data, { ignorable: true })
+      if (pluginRecord === null) this.probeAuditResult(result)
     } catch (error: unknown) {
       this.ctx.logger.warn(`permission-rules: network audit append failed: ${String(error)}`)
     }
@@ -1333,6 +1354,12 @@ export class PermissionRulesRuntime {
     }
   }
 
+  /** 0.3.0-rc.2+ plugin-record appender, or `null` on older/unresolvable hosts. */
+  private pluginRecordAppender(): AppendPluginRecord | null {
+    if (!supportsPluginRecordAudit(this.peerVersion())) return null
+    return loadAppendPluginRecord()
+  }
+
   /** One-time warning that session-log audit was disabled to keep session logs loadable. */
   private warnUnmarkedAuditHost(): void {
     this.ctx.logger.warn(
@@ -1510,7 +1537,8 @@ export class PermissionRulesRuntime {
 
   /** Render the session's `permissionRules/decision` audit trail, newest last. */
   private decisionsCommand(invocation: CommandInvocation, count: number, prose: UiProse): CommandResult {
-    const decisions = readSessionEvents(invocation.agent.session).filter(event => event.type === 'permissionRules/decision')
+    const decisions = readSessionEvents(invocation.agent.session).filter(event =>
+      event.type === 'permissionRules/decision' || (event.type as string) === 'plugin:dsh-permission-rules/decision')
     const lines: string[] = []
     if (decisions.length === 0) {
       lines.push(prose.noDecisions)

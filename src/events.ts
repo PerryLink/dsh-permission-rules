@@ -30,6 +30,11 @@
  * DROP the options bag:
  * the event then lands UNMARKED and makes the session unresumable on hosts
  * with required-on-read semantics (`SessionFormatUnsupportedError`).
+ * On the verified `0.3.0-rc.2`+ line the runtime instead writes a marked
+ * `plugin:dsh-permission-rules/decision` (and `/network`) record through
+ * `@deepseek-ai/dsh-session-store`'s `appendPluginRecord`, so audit remains
+ * enabled without relying on the legacy options bag; readers and `/rules
+ * decisions` accept both spellings.
  * The runtime detects this at first use (peer version pre-check plus a
  * probe of the appended envelope) and disables session-log audit on such
  * hosts with a one-time warning; `allowUnmarkedAudit: true` opts back in,
