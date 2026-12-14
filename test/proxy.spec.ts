@@ -226,8 +226,10 @@ describe('proxy environment injection', () => {
   it('preserve mode leaves ambient NO_PROXY untouched', () => {
     process.env.NO_PROXY = 'corp.example'
     const restore = injectProxyEnv(48124, 'preserve')
+    expect(process.env[NODE_ENV_PROXY_NAME]).toBe('1')
     restore()
     expect(process.env.NO_PROXY).toBe('corp.example')
+    expect(process.env[NODE_ENV_PROXY_NAME]).toBeUndefined()
   })
 
   it('a spawned Node client honors the injected proxy through NODE_USE_ENV_PROXY', async () => {
