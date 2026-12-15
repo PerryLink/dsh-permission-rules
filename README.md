@@ -6,7 +6,7 @@
 
 # dsh-permission-rules
 
-当前版本 `0.8.17`。
+当前版本 `0.9.0`。
 
 **把工具调用的裁决权拿回自己手里——每一条 allow / deny / ask 都写在 YAML 里，确定、即时、可审计。**
 
@@ -20,7 +20,7 @@
 [![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.2%20%3C0.4.0-4B67B4?style=flat-square&labelColor=2B3245)](#兼容性)
 [![npm](https://img.shields.io/npm/v/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
 [![CI](https://img.shields.io/github/actions/workflow/status/PerryLink/dsh-permission-rules/ci.yml?branch=main&label=CI&style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/actions/workflows/ci.yml)
-[![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24.9-339933?style=flat-square&labelColor=2B3245)](#兼容性)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-339933?style=flat-square&labelColor=2B3245)](#兼容性)
 
 [![Stars](https://img.shields.io/github/stars/PerryLink/dsh-permission-rules?style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/stargazers)
 [![npm downloads](https://img.shields.io/npm/dm/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
@@ -43,7 +43,7 @@ dsh plugin --profile <name> add dsh-permission-rules
 
 *示意动图（Illustrative mockup）：由本仓库真实命令输出渲染的示意帧，不是真实截图。*
 
-`dsh-permission-rules` 在 `tools/pre-execute` waterfall 上为每次工具调用前置一份有序的 **`allow` / `deny` / `ask`** 规则列表——确定、即时、可审计，由你用纯 YAML 编写。规则裁决已知的调用；没把握的交给官方审批接缝，由评审模型或人裁决。它另外带一层 Codex 风格的进程级网络策略：shell 子进程的出站流量经内置本地 HTTP/CONNECT 代理，由网络规则或映射到官方沙箱预设的三档模式裁决。
+`dsh-permission-rules` 在 `tools/pre-execute` waterfall 上为每次工具调用前置一份有序的 **`allow` / `deny` / `ask`** 规则列表，并额外注册一个单调拒绝 guard——确定、即时、可审计，由你用纯 YAML 编写。规则裁决已知的调用；没把握的交给官方审批接缝，由评审模型或人裁决。它另外带一层 Codex 风格的子进程网络策略：shell 子进程的出站流量经内置本地 HTTP/CONNECT 代理，由网络规则或映射到官方沙箱预设的三档模式裁决。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PerryLink/dsh-permission-rules/main/docs/assets/dsh-permission-rules-flow-v5-dark.svg">
@@ -103,16 +103,19 @@ dsh plugin --profile <name> add dsh-permission-rules
 
 ## 核心能力
 
-`dsh-permission-rules` 在 `tools/pre-execute` 上为每次工具调用前置有序规则——确定、即时、可审计：
+`dsh-permission-rules` 在 `tools/pre-execute` 上为每次工具调用前置有序规则，并在其后注册单调拒绝 guard——确定、即时、可审计：
 
 - **`deny`** 阻断调用；规则的 `reason` 成为模型可见的错误。
-- **`ask`** 走官方审批接缝（挂载 `dsh-auto-review` 用第二模型作答，或由人作答；两者皆无时 harness 失败关闭）。
-- **`allow`**（及未命中）严格经 `next()` 委托——下游监听器绝不会被短路。
+- **`ask`** 走官方审批接缝（挂载外部 `dsh-auto-review` 用第二模型作答，或由人作答；两者皆无时 harness 失败关闭）。官方原生 `auto` permission preset 是 pre-execute 评审器，不是 approval answerer。
+- **`allow`**（及未命中）严格经 `next()` 委托——下游监听器绝不会被短路。设 `defaultAction: deny` 或 `ask` 可切换为白名单姿态。
 
-每次命中**和**每次透传都作为 `permissionRules/decision` 会话事件审计落盘（仅日志——不会向模型上下文额外注入任何内容）。命中行带稳定 `ruleId`（显式 `id` 或 `auto:<16 hex>` 内容指纹，`ruleIndex` 保留）；透传行带 `passthroughReason`（`no-match` / `rules-not-loaded` / `out-of-scope`），供跨会话、跨主机的账本聚合与策略失效判别。
+每次命中**和**每次透传都会审计落盘（仅日志——不会向模型上下文额外注入任何内容），同时可镜像到可选的 append-only JSONL 账本（`auditLedgerPath`）。行内包含 `policyHash`、当前 `profile`、稳定 `ruleId`（显式 `id` 或 `auto:<16 hex>` 内容指纹，`ruleIndex` 保留）和 `passthroughReason`（`no-match` / `rules-not-loaded` / `out-of-scope`）。
 
-- **丰富匹配** —— 工具名 glob（含 `mcp__*`）、agent 身份选择器（`main` / `subagent` / `preset:*`）、参数键/值 glob **或** 正则（含 `!pattern` 取反与 `absent` 键维度）、**任意嵌套深度**的工作区相对路径 glob、`when` 宿主条件（环境变量、平台），以及 **shell 命令分解**（`argv`：命令词、参数 token、管道签名）用于 token 级精确命令匹配。
-- **内置高危基线** —— 随附的 deny/ask 规则集（破坏性命令、权限提升、下载即执行、敏感路径），默认开启并追加在用户规则之后（更近的用户规则可覆盖）；用 `builtin.enabled` 开关。
+**当宿主提供 `ctx.tools.guard()` 时 deny 是单调的。** 插件在可编辑的 pre-execute waterfall 之后注册 guard，因此更早的插件即使声明了该调用，也不能绕过 deny。ask 仍留在 waterfall——按设计它没有单调形态。随附基线加默认的 `builtin.immutable` 首层，以及策略文件自保护，共同构成硬底线。
+
+- **丰富匹配** —— 工具名 glob（含 `mcp__*`）、agent 身份选择器（`main` / `subagent` / `preset:*`）、参数键/值 glob **或** 正则（含 `!pattern` 取反与 `absent` 键维度）、工作区和**绝对主机路径**（任意嵌套深度）、语义工具**效果**（`fs.write`、`exec.shell`、`net.egress`、`mcp.tool`、`unknown` 等）、可叠加的会话**配置档**、`when` 宿主条件（环境变量、平台、执行主机），以及 **shell 命令分解**（`argv`：命令词、参数 token、管道签名）用于 token 级精确命令匹配。
+- **内置高危基线** —— 随附 deny/ask 规则集（破坏性命令、权限提升、下载即执行、敏感路径），默认开启且**不可覆盖**：它在用户规则之前评估，项目文件或代理都无法覆盖随附的 deny/ask。`builtin.enabled: false` 移除它，`builtin.immutable: false` 恢复历史顺序。
+- **策略权限** —— 项目本地 `allow` 规则默认被忽略（`projectRules: restrict-only`）；把工作区列入 `trustedProjectRoots` 或设 `projectRules: trusted` 来信任它。指向已知规则文件、状态文件或审计账本的工具调用会被单调 guard 拒绝；`protectPolicyFiles: false` 是显式退出开关。
 - **分层规则文件** —— 可选 `searchUp` 从会话 cwd 到文件系统根合并每个 `.dsh/rules.yaml`，就近优先。
 - **试运行上线** —— `enforce: false` 审计策略*会*做什么，同时放行每个调用。
 - **热重载** —— Chokidar 监听带去抖；文件级损坏的编辑保留旧规则、绝不崩溃，单条规则错误只禁用该条。在 WSL 主机上（或规则文件位于 `/mnt/<盘符>` 下时）监听切换为轮询，因为该处的原生变更事件不可靠。
@@ -123,8 +126,8 @@ dsh plugin --profile <name> add dsh-permission-rules
 | 表面 | 类型 | 说明 |
 |---|---|---|
 | `tools/pre-execute` | listener | 首个匹配的 allow/deny/ask 规则 + 网络 URL 候选抽取 |
-| `/rules` | command | `list` · `reload` · `decisions [n]` · `test <tool> <json>` |
-| `permissionRules/decision` | event | 每次命中与透传的仅日志审计 |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
+| session audit row | event | 仅日志审计；0.3.x 上是 `plugin:dsh-permission-rules/decision`，更早的 marker-aware 宿主上是 `permissionRules/decision` |
 | `permissionRules/network` | event | 被拒连接的代理层审计 |
 | HTTP/CONNECT proxy | service | 治理 shell 子进程流量的内置本地代理 |
 | settings page | client | 网络模式编辑器、规则编辑器、块计数器、近期拦截（每条可一键放行） |
@@ -133,11 +136,16 @@ dsh plugin --profile <name> add dsh-permission-rules
 /rules                        list the active rules, their source files, and any last-reload error
 /rules list                   explicit alias for the bare listing
 /rules reload                 re-read the rule-file chain for this workspace
+/rules profile [name|none]    show or select the additive policy profile for this session
+/rules grants                 list granted ask rules and active ask rules
+/rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
+/rules revoke <rule-id>       withdraw a session grant
+/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
 
-`/rules test` 也接受前置标志：`--cwd <dir>`、`--env KEY=VALUE`（可重复）、`--agent <selector>`（可重复）与 `--platform <name>`。在多文件链（如 `searchUp`）中，每条列出的规则行都归属到其自身源文件。
+`/rules test` 也接受前置标志：`--cwd <dir>`、`--env KEY=VALUE`（可重复）、`--agent <selector>`（可重复）、`--profile <name>`、`--platform <name>` 与 `--host <id>`。在多文件链（如 `searchUp`）中，每条列出的规则行都归属到其自身源文件。
 
 ### 示例
 
@@ -187,11 +195,11 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 - **`deny-all`** —— 只读沙箱预设：阻断所有出站。
 - **`whitelist`** —— workspace-write 预设：放行列表目标，其余按 `unlisted: ask`（或 `deny`）。
 - **`allow-all`** —— danger-full-access 预设：放行一切。
-- **`auto`**（默认）—— 跟随沙箱预设；无沙箱策略服务的宿主上解析为 `autoFallback`（`allow-all`）。
+- **`auto`**（默认）—— 跟随沙箱预设：read-only → deny-all、workspace-write → whitelist、danger-full-access → allow-all。官方 **Auto Review** preset 特殊处理为 whitelist：它的全权沙箱与 approval(`ask`) 绑定，而模型评审器不逐连接检查出网。无沙箱策略服务的宿主上解析为 `autoFallback`（`deny-all`）。
 
 - **匹配** —— `match.network` 用 `domains` / `ips` / `ports` / `schemes`（glob、通配符、CIDR、端口范围；数值型 YAML 端口可接受）。`tools/pre-execute` 热路径上的 URL 候选抽取作用于 web 工具参数、嵌入 bash/pwsh 命令文本以及 `run_code` 程序文本（`code` 参数）中的 URL；仅字面量 URL，拼接或运行时构造的目标不在此列。回环目标可按 `loopback` 策略短路规则。IPv4 映射的 IPv6 字面量在匹配前归一化为 IPv4 形式；代理按裁决到的地址建连，不做二次 DNS 解析——裁决未解析出任何地址的连接以 502 关闭失败，绝不按名字拨号。
 - **上游链式** —— `network.upstreamProxy`（默认 `off`）把本代理**放行**的连接送上上游代理：CONNECT 向上游要一条隧道（`CONNECT host:port`），纯 HTTP 请求以绝对形式转发给它。被拦截的目标永远到不了上游——它照旧收到本插件的结构化 403。即使配置了上游，两类情况也绝不链式：**回环**目标（本机之外的代理无法路由它的回环），以及由 **`ips` 作用域规则**产生的任何裁决（链式会把主机名交给上游，"连接落在规则看过的地址上"（issue #21）恰恰会在规则真正在意地址的地方不再成立；这些裁决仍按裁决到的地址直连），再加上目标 scheme 没有可用上游的情况。上游自身的主机名是运维配置而非 agent 输入，不参与这些规则的裁决。带凭据的 URL 绝不原样输出：警告、`/rules network` 与设置页快照都会把口令打码（`http://user:***@host:port`）。上游不可达、超时（10 秒）或返回非 2xx 一律 **502**——刻意没有静默回退直连，配置错误因此始终可见。
-- **审计** —— 被拒连接向所属会话追加 `permissionRules/network`（同样的自适应 `ignorable` 门），块计数器与近期拦截在 `/rules network` 与设置页展示。
+- **审计与审批** —— 被拒连接向所属会话追加 `permissionRules/network`（同样的自适应门），配置了 `auditLedgerPath` 时同步写入账本。代理层的 `ask` 在可归属时用 in-flight shell 调用走官方审批接缝；没有 answerer 或没有活会话时仍是 blocked-pending-approval。
 - **诊断** —— 被拦截的连接带 `[network: …]` 消息，点名被拦目标、做出裁决的模式或规则，以及处置办法。
 - **设置页放行** —— 每条近期拦截都提供**放行**动作：它在真正裁决该连接的最近一个规则文件的**最前面**（索引 0）写入一条最小的 `match: { network: { domains: [<主机>] } }` / `action: allow` 规则——被拦截连接所归属工作区的项目文件（配置了绝对 `rulesFile` 时即该文件）；对无会话归属的宿主级拦截，则写宿主链解析出的文件（绝对 `rulesFile` → 已存在的 `<processCwd>/<rulesFile>` → 配置的 `fallbackPath` → `<processCwd>/<rulesFile>`，不存在则创建）。加载了多个工作区时，页面先提供工作区选择器——连接按归属会话的工作区链裁决，只有无归属的宿主级连接才使用宿主链。之所以放在索引 0：规则首个匹配生效，追加在既有 `deny` 之后只会成为死文本。只写 `domains`：该维度包含子域且与端口/scheme 无关，因此同一主机在下一个端口上不会被重新拦截；既有注释与未改动规则原样保留，文本与手工编辑走同一道校验门。写入即刻生效——缓存的工作区链**与**无会话宿主链都会重读，无需重启、无需 `/rules reload`——随后重新计算裁决，因此提示报告的是**真实**结果，绝不在连接仍被拦截时声称成功。以下情况一律拒绝且磁盘文件分毫不动：未知工作区、不在已知规则源内的目标、只读的内置基线、无法读取或解析的文件；连接已被放行时不写入任何内容。`network.allowHostAction: false` 隐藏按钮并让 RPC 拒绝。
 
@@ -213,7 +221,7 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 | `language` | `en` | `/rules` 输出语言：`en`、`zh`、`es`、`pt`、`hi` |
 
 <details>
-<summary>完整配置表（29 个键）</summary>
+<summary>完整配置表</summary>
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
@@ -234,7 +242,7 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 | `allowUnmarkedAudit` | `false` | 前标记宿主丢弃 `ignorable` 标记；插件以一次性警告禁用会话日志审计。设 `true` 重新启用 |
 | `network.enabled` | `true` | 代理、环境注入与 web 工具模式默认的总开关 |
 | `network.mode` | `auto` | 策略模式：`auto` 跟随沙箱预设，或 `deny-all` / `whitelist` / `allow-all` |
-| `network.autoFallback` | `allow-all` | `auto` 无沙箱策略服务时使用的模式 |
+| `network.autoFallback` | `deny-all` | `auto` 无沙箱策略服务时使用的模式 |
 | `network.unlisted` | `ask` | 白名单模式下未命中规则目标：`ask` 或 `deny` |
 | `network.proxyBind` | `127.0.0.1` | 本地代理绑定地址（仅回环） |
 | `network.proxyPort` | `0` | 本地代理端口；`0` 选空闲临时端口 |
@@ -246,6 +254,15 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 | `network.allowHostAction` | `true` | 设置页逐条「放行」动作：`false` 隐藏「放行」按钮并让 `permissionRules/allowHost` RPC 拒绝（规则编辑器不受影响） |
 | `builtin.enabled` | `true` | 内置高危基线：`false` 完全禁用随附的 deny/ask 规则集 |
 | `builtin.path` | *(随附)* | 替换基线文件（绝对路径，或相对 `process.cwd()`）；挂载时校验 |
+| `protectPolicyFiles` | `true` | 代理工具调用若指向已知规则文件、state 文件或审计账本，会被单调 guard 拒绝；设置页 RPC 不受影响 |
+| `projectRules` | `restrict-only` | 项目本地规则文件不得贡献 allow 规则；设 `trusted` 恢复旧行为 |
+| `trustedProjectRoots` | *(none)* | 即使处于 restrict-only，也信任其项目本地规则文件的工作区根 |
+| `defaultAction` | `allow` | 无规则命中时的动作：`allow` / `deny` / `ask` |
+| `onMissingPolicy` | `allow` | 没有任何用户规则文件时的动作（随附基线不计数） |
+| `auditLedgerPath` | *(none)* | 与决策和网络拦截镜像的 append-only JSONL 审计账本 |
+| `defaultProfile` | *(none)* | 未保存 `/rules profile` 选择时使用的会话配置档 |
+| `statePath` | `$DSH_HOME/permission-rules/state.json` | 会话级配置档与授权的持久状态 |
+| `builtin.immutable` | `true` | 在用户规则前先评估随附基线；项目/代理的 allow 不能覆盖它 |
 
 </details>
 
@@ -288,7 +305,7 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 
 ## 安全边界
 
-- **是策略，不是内核。** `paths` 候选只来自一组文档化的参数键（任意嵌套深度、有深度上限），且仅工作区相对路径匹配。
+- **是策略，不是内核。** `paths` 候选只来自一组文档化的参数键（任意嵌套深度、有深度上限），且 `paths` 只匹配工作区相对路径；`absolutePaths` 能看到工作区外的主机绝对路径。匹配仍在工具执行前发生（TOCTOU），强保证仍需宿主沙箱。
 - **这里没有评审者。** 插件绝不生成子代理或调用模型——产出 `ask` 决策就是其工作的终点。
 - **不改沙箱。** OS 级沙箱策略属于沙箱接缝，与本插件无关。
 - **响亮地拒绝错误配置。** 未知 YAML 字段、未知 action 与坏模式在加载期被拒绝。
@@ -297,22 +314,24 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 
 ## 权限与数据
 
-- **权限**：workshop 清单声明 `files:read`、`files:watch`、`files:write`、`session:append` 与 `network:outbound`。`ask` 决策走官方审批接缝——不重实现、不绕过。
-- **数据**：规则文件从磁盘读取；常规裁决不写任何规则数据，唯一的写面是设置页的规则编辑器与「放行」动作。无模型调用、无评审子代理。
-- **会话日志**：`permissionRules/decision` 绝不注入模型上下文，并以信封的 `ignorable: true` 标记追加，任何 harness 构建都能加载日志。
+- **权限**：workshop 清单声明 `files:read`、`files:watch`、`files:write`、`session:append` 与 `network:outbound`。`ask` 决策走官方审批接缝——不重实现、不绕过。代理层 `ask` 在可归属时也使用同一审批接缝。
+- **数据**：规则文件从磁盘读取；常规裁决不写策略文件本身。用户可见写面是设置页编辑器/「放行」动作、`/rules profile` 与 grant 状态（`statePath`），以及可选的 `auditLedgerPath`。无模型调用、无评审子代理。
+- **会话日志**：审计行只写日志，带 `ignorable: true`；0.3.x 上是 `plugin:dsh-permission-rules/decision`，更早的 marker-aware 宿主上是 `permissionRules/decision`。可选 JSONL 账本独立于两者。
 
 ## 已知限制
 
-- **前标记宿主与拒绝型宿主上的审计标记。** `permissionRules/decision` 以 `ignorable: true` 追加；`Session.append` 早于该标记的宿主（`0.1.0-rc.1`–`rc.7` 与 `0.1.1-rc.1`–`rc.7` 线）静默丢弃它，`0.1.2-rc` 线沿用 alpha.5 表面（append 无任何选项能写该标记），`0.1.2-alpha` 线在读取时连已标记的插件事件也拒绝，`0.1.3-alpha` 与 `0.1.5-alpha` 线同样沿用 surface-only 追加签名（已在已发布的 `0.1.3-alpha.1`/`0.1.5-alpha.1` 包上核验）——运行时在首次追加前即预检这些线并以一次性警告禁用会话日志审计。跨代迁移同样拒绝已标记的审计行：`0.1.3-alpha` 的 v1→v2 门拒绝未知 v1 事件，`0.1.5-alpha` 的 v2→v3 门拒绝一切未分类事件（其清单冻结为已发布 v2 词汇），故在 0.1.3 宿主打开日志前 `strip` v1 行、在升级到 0.1.5 宿主前 `strip` v2 行。v3 原生日志接受已标记的插件行，只需 `repair`。设 `allowUnmarkedAudit: true` 重新启用；用 `scripts/repair-session-logs.mjs` 修复已写日志（标记无济于事的宿主用其 `strip` 模式移除审计行）。
-- **路径候选是启发式的。** 只有文档化的参数键参与路径匹配，且工作区相对匹配仅在 `caseInsensitivePaths` 开启时忽略 ASCII 大小写。
+- **前标记宿主与拒绝型宿主上的审计标记。** 在 0.3 前宿主上 marker 可能被丢弃或插件事件类型被拒绝；运行时会预检并以一次性警告禁用会话 sink。0.3.x 的会话 sink 使用宿主实验性的 plugin-record 接口（`auditLedgerPath` 作为独立的稳定回退），其可用性取决于宿主是否仍导出该 API。只有刻意走旧路径时才使用 `allowUnmarkedAudit: true`；旧日志用 `scripts/repair-session-logs.mjs` 修复。
+- **路径候选是启发式的。** 只有文档化的参数键参与路径匹配，除非工具注册了 descriptor；`absolutePaths` 能看到解析后的绝对拼写，工作区相对匹配仅在 `caseInsensitivePaths` 开启时忽略 ASCII 大小写。
 - **glob 是保守子集。** 无花括号展开——写两个模式，或用正则模式。
 - **正则回溯守卫是结构性的、非穷尽的。** 对不可信文件优先用 glob 模式。
-- **宿主自身的出站请求不经过本代理。** 注入的代理环境覆盖**派生的 shell 子进程**（这正是注入的用途），以及在请求时读取代理变量名的消费者；它**不覆盖**宿主进程自身基于 `fetch` 的流量——launcher 在第一个插件挂载之前就用**启动环境**装好了 undici 的全局 dispatcher，该 dispatcher 按策略而非按环境路由，且 Node 在启动时采样代理环境，因此后挂载的插件无法改变它。注入环境同时设置 `NODE_USE_ENV_PROXY=1`，因此派生出的 Node 子进程的 `fetch`/`node:http` 也会走本代理；宿主进程自身仍不受影响（Node 在启动时采样该变量）。结论：供应商端点**不需要**允许规则，`network.injectEnv: false` 也不会把宿主进程移出任何东西。2026-09-10 实测于 Node 22；用 `scripts/host-egress-probe.mjs` 可复现。
+- **宿主自身的出站请求不经过本代理。** 注入的代理环境覆盖派生的子进程（以及请求时读取代理变量名的消费者）。宿主 `fetch` 使用 launcher 在插件加载前安装的 dispatcher。插件**确实**会在代理活动期间改写 `process.env`，因此其他插件后续派生的子进程可能继承这些代理名；可用设置页或网络配置关闭。宿主级 fetch、PTC 直接网络效果、浏览器/MCP 流量和远端执行主机都在此代理之外；`/rules doctor` 会列出它们，而不是假装有规则覆盖。
+- **并发会话的归属是交集，不是身份。** TCP 连接不携带 DSH 会话 id。多个会话同时有 shell 调用在途时，代理会取所有候选会话中最严格的裁决，并拒绝代理层 `ask`（无法确定该把审批挂给哪个 agent）。单会话的多个 shell 仍按最新在途调用归属。正确的按 agent 策略需要 [docs/upstream-seams.md](docs/upstream-seams.md) 所述的每执行路由接缝。
+- **策略状态与授权是用户级的。** `statePath` 与 `auditLedgerPath` 是部署方拥有的普通文件，未签名；运维必须把它们放在 agent 工作区之外。`protectPolicyFiles` 会拒绝指向它们的 agent 工具调用，但同用户进程仍在插件权限之外。
 - **链式只覆盖到达本代理的流量。** 在 `dsh-v0.1.7-alpha.1` 及之后的宿主上，harness 自身的启动期代理策略与其子进程环境覆盖可能优先于本插件注入的代理名，因此 `network.upstreamProxy` 描述的是本代理所处理连接的去向——它不是关于宿主进程每一条出站路径的断言。
 
 ## 与其他 DSH 插件的互操作性
 
-已对照 **DSH `0.3.0-rc.1`**（本 README 面向的运行时）与 2026-10-05 实测的高星插件集验证。
+兼容 **DSH `0.3.0` 线（rc.2）**与 2026-10-05 实测的高星插件集验证。
 
 本插件**不干扰**其他插件，包括广泛安装的高星插件：
 
@@ -321,9 +340,9 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 - **无 slot 冲突。** 不注册客户端 slot key，因此不参与 `shadows-shipped-ui` 座位争抢。
 - **无 HTTP 路由冲突。** 不注册任何 `webServer` 前缀。
 - **无 patch 层冲突。** 组合包 patch 只 `insert` 自己那一行，从不覆写内置行的 `config`。
-- **无全局改写。** 不改原型、不改写 `process.env`、不替换全局 fetch dispatcher。
+- **有边界的全局改写。** 不改原型、不替换全局 fetch dispatcher；但网络代理启用期间会临时改写 `process.env` 里的代理变量（卸载时恢复），以便派生子进程继承策略——其他插件后续派生的子进程会看到它，`network.injectEnv: false` 是隔离开关。
 
-**共享事件监听器在构造上就不互相干扰。** 它用 `ctx.on()` 监听顺序敏感事件 `tools/post-execute`, `tools/pre-execute` —— Cordis 的**广播**语义：每个监听器都会运行，任何一个都无法饿死其他监听器。**此处每个监听器都通过 `next()` 委托**，因此链条绝不会被短路；改写作用在 `next()` 产出的值上，而不是用它顶替返回：
+**共享事件监听器按 DSH 的 waterfall 契约工作。** `tools/pre-execute` 与 `tools/post-execute` 是 waterfall；不调用 `next()` 就返回的监听器会饿死下游。本插件在 allow/透传时委托、只在 deny/ask 时短路，并在宿主提供时注册 `ctx.tools.guard()`，使随附 deny 不能被监听器顺序翻案。在尚无该 guard seam 的 0.3 前宿主上，deny 仍是协作式的；`/rules doctor` 会显示 `guard=not-available`。
 
 - `tools/post-execute` — also used by `cc-safety-net` (1576★).
 - `tools/pre-execute` — also used by `cc-safety-net` (1576★).
@@ -332,7 +351,7 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 
 ## 与 dsh-auto-review 协作
 
-- `dsh-permission-rules` 产出 `ask`；`dsh-auto-review` 在 `approval/request` waterfall 上以只读第二模型裁决作答（或委托给人）。两者都挂载即得完整闭环。
+- `dsh-permission-rules` 产出 `ask`；外部 `dsh-auto-review` 在 `approval/request` waterfall 上以只读第二模型裁决作答（或委托给人）。两者都挂载即得完整闭环。DSH 0.3 的原生实验在 `tools/pre-execute` 评审，不是 approval answerer；仅选择它不会自动回答本插件的 ask。
 - 集成测试：`permissionRules/decision` → `approval/asked` → `autoReview/verdict` → `approval/decided`，评审者以脚本化 mock 替换。
 - 官方 harness 的 `never` 审批策略与每个失败关闭保证保持不变。
 
@@ -356,8 +375,8 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 
 | 维度 | 状态 |
 |---|---|
-| Harness | DeepSeek Harness `dsh-v0.3.0-rc.1`（2026-11-18 已适配，完整门禁链）：其插件配置即新的 live settings 契约——每个字段都以 `.volatile()` 声明，Loader 向 `apply` 逐个交付活引用，保存的编辑直接写入运行中的引用、**不重挂插件**，越界值在写入前即被 schema 拒绝。Schemastery 早于 `volatile()`（3.18.3 之前）的宿主仍能挂载并运行本插件——字段退化为普通值、live 配置表单不可用——因为该标记是**能力探测**而非假定存在。本线的 `Session.append` 仍无法盖章 `ignorable` 标记（第三参数是 surface-intent 包，信封字段仅用于存量日志读取），故整条 `0.2-alpha` 线在首次追加前即被预检为未盖章，会话日志审计默认停用——其 `append` 只读取 `sourceEventSeqs`/`surfaceOp` 并冻结信封，没有任何可盖章标记的代码路径；更早的 `0.1.7-alpha`（2026-11-18 已适配）、`0.1.5-rc.2`（2026-11-18 已适配）与 `0.1.3-alpha` 线同样沿用 surface-only 追加签名，且每个 `0.2`/`0.3` 预发布版都与它们同类（`0.2.x`/`0.3.x` 的**稳定版**交由追加探测判定，因此恢复盖章能力无需本插件再发版）。这些线的日志迁移连已标记的未分类插件事件也拒绝：在 `0.1.3-alpha` 宿主打开日志前 `strip` 掉 v1 审计行，在 `0.1.5-alpha` 宿主迁移前 `strip` 掉 v2 审计行（v3 原生日志只需 `repair`）。 |
-| Node | `^22.19.0 \|\| >=24.9.0` |
+| Harness | DeepSeek Harness `0.3.0` 线（兼容 rc.2）：live `.volatile()` 配置、能力探测的审计接缝、0.3.x 插件记录审计与可选的独立 JSONL 账本。更早的 0.3 前宿主保留 marker 感知回退与既有日志迁移注意事项。 |
+| Node | `^24.22.3 \|\| >=26.13.1` |
 | Platforms | 全部（host + Web 设置客户端） |
 | Model | 任意（deny/ask 原因经工具结果呈现） |
 
@@ -374,7 +393,7 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 ## 开发
 
 ```sh
-pnpm install            # node ^22.19 || >=24.9
+pnpm install            # node ^24.22.3 || >=26.13.1
 pnpm run typecheck      # tsc, src + tests
 pnpm run lint           # eslint, src + tests + scripts
 pnpm test               # vitest: 24 spec files

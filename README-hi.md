@@ -10,7 +10,7 @@
 
 DeepSeek Harness के लिए Claude Code शैली का डिक्लेरेटिव परमिशन मिडलवेयर: नियम ज्ञात को तय करते हैं और समीक्षक मॉडल अज्ञात को; साथ में Codex शैली की प्रोसेस-स्तरीय नेटवर्क नीति और स्थानीय प्रॉक्सी है जो शेल सबप्रोसेस की आउटबाउंड ट्रैफ़िक को नियंत्रित करती है।
 
-अंतिम सत्यापन: DeepSeek Harness `dsh-v0.3.0-rc.1` (2026-12-12).
+संगतता लक्ष्य: DeepSeek Harness `dsh-v0.3.0-rc.2` (नीचे हीरो स्क्रीनशॉट rc.1 का है)।
 
 [इंस्टॉल](#तीन-चरणों-में-शुरुआत) · [कॉन्फ़िगरेशन](#कॉन्फ़िगरेशन) · [FAQ](#faq) · [简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
 
@@ -18,7 +18,7 @@ DeepSeek Harness के लिए Claude Code शैली का डिक्�
 [![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.2%20%3C0.4.0-4B67B4?style=flat-square&labelColor=2B3245)](#संगतता)
 [![npm](https://img.shields.io/npm/v/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
 [![CI](https://img.shields.io/github/actions/workflow/status/PerryLink/dsh-permission-rules/ci.yml?branch=main&label=CI&style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/actions/workflows/ci.yml)
-[![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24.9-339933?style=flat-square&labelColor=2B3245)](#संगतता)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-339933?style=flat-square&labelColor=2B3245)](#संगतता)
 
 [![Stars](https://img.shields.io/github/stars/PerryLink/dsh-permission-rules?style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/stargazers)
 [![npm downloads](https://img.shields.io/npm/dm/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
@@ -110,7 +110,7 @@ dsh plugin --profile <name> add dsh-permission-rules
 हर हिट **और** हर passthrough `permissionRules/decision` सत्र ईवेंट के रूप में ऑडिट-लॉग होता है (केवल लॉग — मॉडल संदर्भ में कुछ अतिरिक्त नहीं डाला जाता)। हिट पंक्तियाँ स्थिर `ruleId` रखती हैं (स्पष्ट `id` या `auto:<16 hex>` सामग्री-फ़िंगरप्रिंट; `ruleIndex` बना रहता है); passthrough पंक्तियाँ `passthroughReason` रखती हैं (`no-match` / `rules-not-loaded` / `out-of-scope`), ताकि सत्र- और होस्ट-पार का लेजर प्रति-नियम निर्णय एकत्र कर सके और सामान्य ट्रैफ़िक को गिरी हुई नीति से अलग पहचान सके।
 
 - **समृद्ध मिलान** — टूल-नाम globs (`mcp__*` सहित), agent-identity चयनकर्ता (`main` / `subagent` / `preset:*`), argument key/value globs **या** regexes (`!pattern` निषेध और `absent` key आयाम सहित), **किसी भी नेस्टिंग गहराई** पर workspace-सापेक्ष path globs, `when` होस्ट शर्तें (env वेरिएबल, प्लेटफ़ॉर्म), और token-सटीक कमांड मिलान के लिए **शेल कमांड विघटन** (`argv`: कमांड शब्द, argument tokens, pipeline signature)।
-- **अंतर्निहित उच्च-जोखिम बेसलाइन** — शिप किया गया deny/ask नियम-सेट (विनाशकारी कमांड, privilege escalation, download-and-execute, संवेदनशील paths) डिफ़ॉल्ट रूप से सक्षम और उपयोगकर्ता नियमों के बाद जोड़ा गया, ताकि निकटतर उपयोगकर्ता नियम उसे ओवरराइड कर सके; `builtin.enabled` से टॉगल करें।
+- **अंतर्निहित उच्च-जोखिम बेसलाइन** — शिप किया गया deny/ask नियम-सेट (विनाशकारी कमांड, privilege escalation, download-and-execute, संवेदनशील paths) डिफ़ॉल्ट रूप से सक्षम और **अपरिवर्तनीय** है: यह उपयोगकर्ता नियमों से पहले मूल्यांकित होता है, इसलिए प्रोजेक्ट फ़ाइल या एजेंट शिप किए गए deny/ask को ओवरराइड नहीं कर सकते। इसे हटाने के लिए `builtin.enabled: false` या ऐतिहासिक क्रम के लिए `builtin.immutable: false` सेट करें।
 - **पदानुक्रमित नियम फ़ाइलें** — वैकल्पिक `searchUp` सत्र cwd से फ़ाइलसिस्टम रूट तक हर `.dsh/rules.yaml` को मिलाता है, निकटतम पहले।
 - **ड्राई-रन रोलआउट** — `enforce: false` ऑडिट करता है कि नीति *क्या* करती, जबकि हर कॉल पास हो जाती है।
 - **हॉट रीलोड** — debounce के साथ Chokidar watch; फ़ाइल-स्तर पर टूटा संपादन पिछले नियम रखता है और कभी क्रैश नहीं करता, जबकि एक अमान्य नियम केवल स्वयं अक्षम होता है। WSL होस्ट पर, या `/mnt/<drive>` के अंतर्गत नियम फ़ाइल के लिए, watch polling पर चला जाता है क्योंकि वहाँ native change events अविश्वसनीय हैं।
@@ -121,7 +121,7 @@ dsh plugin --profile <name> add dsh-permission-rules
 | सतह | प्रकार | टिप्पणियाँ |
 |---|---|---|
 | `tools/pre-execute` | listener | पहला मेल खाने वाला allow/deny/ask नियम + नेटवर्क URL-उम्मीदवार निष्कर्षण |
-| `/rules` | command | `list` · `reload` · `decisions [n]` · `test <tool> <json>` |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
 | `permissionRules/decision` | event | हर हिट और passthrough का केवल-लॉग ऑडिट |
 | `permissionRules/network` | event | अवरुद्ध कनेक्शनों का proxy-परत ऑडिट |
 | HTTP/CONNECT proxy | service | शेल सबप्रोसेस ट्रैफ़िक नियंत्रित करने वाला अंतर्निहित स्थानीय proxy |
@@ -131,6 +131,11 @@ dsh plugin --profile <name> add dsh-permission-rules
 /rules                        list the active rules, their source files, and any last-reload error
 /rules list                   explicit alias for the bare listing
 /rules reload                 re-read the rule-file chain for this workspace
+/rules profile [name|none]    show or select the additive policy profile for this session
+/rules grants                 list granted ask rules and active ask rules
+/rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
+/rules revoke <rule-id>       withdraw a session grant
+/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
@@ -185,7 +190,7 @@ Codex शैली की **प्रोसेस-स्तरीय नेट�
 - **`deny-all`** — read-only sandbox preset: सभी आउटबाउंड रोकें।
 - **`whitelist`** — workspace-write preset: सूचीबद्ध लक्ष्यों को अनुमति, बाकी के लिए `unlisted: ask` (या `deny`)।
 - **`allow-all`** — danger-full-access preset: सब कुछ अनुमति।
-- **`auto`** (डिफ़ॉल्ट) — sandbox preset का अनुसरण करता है; sandbox-policy सेवा न होने वाले होस्ट पर `autoFallback` (`allow-all`) में बदल जाता है।
+- **`auto`** (डिफ़ॉल्ट) — sandbox preset का अनुसरण करता है; sandbox-policy सेवा न होने वाले होस्ट पर `autoFallback` (`deny-all`) में बदल जाता है।
 
 - **मिलान** — `match.network` में `domains` / `ips` / `ports` / `schemes` (globs, wildcards, CIDRs, port ranges; संख्यात्मक YAML ports स्वीकार्य)। `tools/pre-execute` हॉट पथ पर URL-उम्मीदवार निष्कर्षण web-टूल arguments और bash/pwsh कमांड टेक्स्ट में अंतर्निहित URLs पर चलता है; loopback लक्ष्य `loopback` नीति के अनुसार नियमों को short-circuit कर सकते हैं। IPv4-मैप किए गए IPv6 literals मिलान से पहले अपने IPv4 रूप में सामान्यीकृत होते हैं, और proxy उन्हीं पतों पर जुड़ता है जिन पर निर्णय हुआ — कभी दूसरा DNS resolution नहीं — जिस कनेक्शन के adjudication में कोई पता नहीं मिला वह नाम डायल करने के बजाय fail closed (502) होता है।
 - **अपस्ट्रीम चेनिंग** — `network.upstreamProxy` (डिफ़ॉल्ट `off`) इस proxy द्वारा **अनुमत** कनेक्शनों को upstream proxy से भेजता है: CONNECT upstream से tunnel माँगता है (`CONNECT host:port`) और सादे HTTP अनुरोध absolute रूप में उसे अग्रेषित होते हैं। अवरुद्ध लक्ष्य कभी upstream तक नहीं पहुँचता — उसे अब भी इस प्लगइन का संरचित 403 मिलता है। upstream कॉन्फ़िगर होने पर भी दो स्थितियाँ कभी चेन नहीं होतीं: **loopback** लक्ष्य (इस होस्ट के बाहर का proxy उसका loopback रूट नहीं कर सकता) और **`ips`-स्कोप नियम** से उत्पन्न कोई भी निर्णय (चेनिंग hostname upstream को सौंप देती है, इसलिए "कनेक्शन उसी पते पर पड़ता है जो नियमों ने देखा" — issue #21 — ठीक वहाँ टूट जाएगा जहाँ नियमों को पते की परवाह थी; वे निर्णय adjudicated पते पर सीधे डायल करते रहते हैं), साथ ही वह लक्ष्य जिसके scheme के लिए कोई उपयोगी upstream नहीं। upstream का अपना hostname ऑपरेटर कॉन्फ़िगरेशन है, agent इनपुट नहीं, और इन नियमों से adjudicate नहीं होता। credentials वाला URL कभी कच्चा नहीं छापा जाता: चेतावनियाँ, `/rules network` और settings snapshot पासवर्ड मास्क करते हैं (`http://user:***@host:port`)। upstream अनुपलब्ध, timeout (10 s), या non-2xx उत्तर **502** देता है — जानबूझकर सीधे डायल पर चुपचाप fallback नहीं, ताकि गलत कॉन्फ़िगरेशन दिखता रहे।
@@ -211,7 +216,7 @@ Codex शैली की **प्रोसेस-स्तरीय नेट�
 | `language` | `en` | `/rules` आउटपुट भाषा: `en`, `zh`, `es`, `pt`, `hi` |
 
 <details>
-<summary>पूर्ण कॉन्फ़िगरेशन तालिका (29 keys)</summary>
+<summary>पूर्ण कॉन्फ़िगरेशन तालिका</summary>
 
 | कुंजी | डिफ़ॉल्ट | अर्थ |
 |---|---|---|
@@ -232,7 +237,7 @@ Codex शैली की **प्रोसेस-स्तरीय नेट�
 | `allowUnmarkedAudit` | `false` | pre-marker होस्ट `ignorable` चिह्न छोड़ देते हैं; प्लगइन चेतावनी के साथ session-log ऑडिट बंद करता है। फिर चालू करने के लिए `true` |
 | `network.enabled` | `true` | proxy, env injection, और web-tool mode defaults का मास्टर स्विच |
 | `network.mode` | `auto` | नीति मोड: `auto` sandbox preset का अनुसरण करता है, या `deny-all` / `whitelist` / `allow-all` |
-| `network.autoFallback` | `allow-all` | जब `auto` के पास sandbox-policy सेवा न हो तब प्रयुक्त मोड |
+| `network.autoFallback` | `deny-all` | जब `auto` के पास sandbox-policy सेवा न हो तब प्रयुक्त मोड |
 | `network.unlisted` | `ask` | whitelist मोड में बिना मेल वाले लक्ष्यों का व्यवहार: `ask` या `deny` |
 | `network.proxyBind` | `127.0.0.1` | स्थानीय proxy bind पता (केवल loopback) |
 | `network.proxyPort` | `0` | स्थानीय proxy port; `0` मुक्त ephemeral port चुनता है |
@@ -244,6 +249,15 @@ Codex शैली की **प्रोसेस-स्तरीय नेट�
 | `network.allowHostAction` | `true` | settings पेज की प्रति-ब्लॉक "इस होस्ट को अनुमति" क्रिया: `false` Allow बटन छिपाता है और `permissionRules/allowHost` RPC अस्वीकार कराता है (नियम एडिटर प्रभावित नहीं) |
 | `builtin.enabled` | `true` | अंतर्निहित उच्च-जोखिम बेसलाइन: `false` शिप किया गया deny/ask सेट पूरी तरह बंद करता है |
 | `builtin.path` | *(शिप किया गया)* | प्रतिस्थापन बेसलाइन फ़ाइल (absolute, या `process.cwd()` के सापेक्ष); माउंट पर सत्यापित |
+| `protectPolicyFiles` | `true` | एजेंट टूल कॉल्स जो नियम फ़ाइल, स्टेट फ़ाइल या ऑडिट लेजर को लक्षित करते हैं, मोनोटोनिक गार्ड से अस्वीकृत होते हैं; सेटिंग RPC अप्रभावित है |
+| `projectRules` | `restrict-only` | प्रोजेक्ट-लोकल नियम फ़ाइलें allow नियम नहीं दे सकतीं; `trusted` पुराना व्यवहार बहाल करता है |
+| `trustedProjectRoots` | *(कोई नहीं)* | कार्यक्षेत्र रूट जिनकी प्रोजेक्ट-लोकल नियम फ़ाइलें भरोसेमंद हैं |
+| `defaultAction` | `allow` | बिना मेल खाने वाले कॉल पर क्रिया: `allow` / `deny` / `ask` |
+| `onMissingPolicy` | `allow` | उपयोगकर्ता नियम फ़ाइल न होने पर क्रिया (शिप किया गया बेसलाइन इसमें नहीं गिना जाता) |
+| `auditLedgerPath` | *(कोई नहीं)* | निर्णयों और नेटवर्क ब्लॉकों की append-only JSONL लेजर |
+| `defaultProfile` | *(कोई नहीं)* | `/rules profile` चयन न होने पर सत्र प्रोफ़ाइल |
+| `statePath` | `$DSH_HOME/permission-rules/state.json` | प्रति-सत्र प्रोफ़ाइल और अनुदान का स्थायी स्टेट |
+| `builtin.immutable` | `true` | उपयोगकर्ता नियमों से पहले शिप किया गया बेसलाइन लागू करता है; प्रोजेक्ट/एजेंट allow इसे ओवरराइड नहीं कर सकते |
 
 </details>
 
@@ -301,7 +315,7 @@ Codex शैली की **प्रोसेस-स्तरीय नेट�
 
 ## ज्ञात सीमाएँ
 
-- **pre-marker और अस्वीकारक होस्ट पर ऑडिट चिह्न।** `permissionRules/decision` `ignorable: true` के साथ जोड़ा जाता है; जिन होस्ट का `Session.append` चिह्न से पुराना है (`0.1.0-rc.1`–`rc.7` और `0.1.1-rc.1`–`rc.7` लाइनें) वे इसे चुपचाप छोड़ देते हैं, `0.1.2-rc` लाइन alpha.5 सतह लाती है (कोई append विकल्प चिह्न नहीं लिख सकता), `0.1.2-alpha` लाइन पढ़ते समय चिह्नित plugin events भी अस्वीकार करती है, और `0.1.3-alpha` व `0.1.5-alpha` लाइनें वही surface-only append signature रखती हैं (प्रकाशित `0.1.3-alpha.1`/`0.1.5-alpha.1` पैकेजों पर सत्यापित) — runtime पहले append से पहले इन सभी की पूर्व-जाँच करता है और एक-बार की चेतावनी के साथ session-log ऑडिट बंद करता है। पीढ़ी-पार migration भी चिह्नित audit rows अस्वीकार करती है: `0.1.3-alpha` का v1→v2 द्वार अज्ञात v1 events अस्वीकार करता है, और `0.1.5-alpha` का v2→v3 द्वार हर unclassified event अस्वीकार करता है (उसकी सूची प्रकाशित v2 शब्दावली पर फ़्रोज़न है), इसलिए 0.1.3 होस्ट के लॉग खोलने से पहले v1 rows और 0.1.5 होस्ट पर अपग्रेड से पहले v2 rows का `strip` करें। Native v3 logs चिह्नित plugin rows स्वीकार करते हैं, इसलिए उन्हें केवल `repair` चाहिए। फिर चालू करने के लिए `allowUnmarkedAudit: true`; पहले से लिखे logs `scripts/repair-session-logs.mjs` से ठीक करें (जहाँ चिह्न मदद नहीं कर सकता वहाँ उसका `strip` मोड audit rows हटाता है)।
+- **pre-0.3 और अस्वीकारक होस्ट पर ऑडिट चिह्न।** 0.3 से पुराने होस्ट पर चिह्न खो सकता है या event प्रकार अस्वीकृत हो सकता है; runtime पूर्व-जाँच कर एक-बार की चेतावनी के साथ session sink बंद करता है। 0.3.x का session sink होस्ट की प्रायोगिक plugin-record API उपयोग करता है (`auditLedgerPath` स्वतंत्र स्थिर fallback है), और उसकी उपलब्धता इस पर निर्भर है कि होस्ट वह API अभी भी देता है। `allowUnmarkedAudit: true` केवल जानबूझकर पुराने रास्ते के लिए उपयोग करें; पुराने logs `scripts/repair-session-logs.mjs` से ठीक करें।
 - **Path उम्मीदवार heuristic हैं।** केवल documented argument keys path मिलान में जाते हैं, और workspace-सापेक्ष मिलान केवल `caseInsensitivePaths` चालू होने पर ASCII case अनदेखा करता है।
 - **Globs रूढ़िवादी उपसमुच्चय हैं।** कोई brace expansion नहीं — दो patterns लिखें, या regex मोड उपयोग करें।
 - **Regex backtracking guard संरचनात्मक है, नितांत नहीं।** अविश्वसनीय फ़ाइलों के लिए glob मोड पसंद करें।
@@ -321,7 +335,7 @@ Codex शैली की **प्रोसेस-स्तरीय नेट�
 - **कोई patch-परत टकराव नहीं।** Bundle patch केवल अपनी पंक्ति `insert` करता है; अंतर्निहित पंक्ति का `config` कभी ओवरराइड नहीं करता।
 - **कोई वैश्विक परिवर्तन नहीं।** यह prototypes नहीं बदलता, `process.env` नहीं लिखता, वैश्विक fetch dispatcher नहीं बदलता।
 
-**साझा event listeners रचना से ही अहस्तक्षेपी हैं।** यह क्रम-संवेदी events `tools/post-execute`, `tools/pre-execute` को `ctx.on()` से सुनता है — Cordis का broadcast पंजीकरण, जहाँ हर listener चलता है और कोई किसी को भूखा नहीं मार सकता। **यहाँ हर listener `next()` से प्रत्यायोजित करता है**, इसलिए श्रृंखला कभी short-circuit नहीं होती, और mutation `next()` के उत्पादित मान पर लागू होता है, उसके स्थान पर लौटाए गए मान पर नहीं:
+**साझा listeners DSH के waterfall अनुबंध का पालन करते हैं।** `tools/pre-execute` और `tools/post-execute` waterfalls हैं; `next()` कॉल किए बिना लौटने वाला listener आगे वालों को रोक सकता है। यह प्लगइन allow/passthrough पर प्रत्यायोजन करता है, केवल deny/ask पर short-circuit करता है, और जब होस्ट देता है तो `ctx.tools.guard()` पंजीकृत करता है, ताकि शिप किया गया deny क्रम से पलट न सके। 0.3 से पुराने बिना-guard होस्ट पर deny सहकारी रहता है; `/rules doctor` `guard=not-available` दिखाता है।
 
 - `tools/post-execute` — also used by `cc-safety-net` (1576★).
 - `tools/pre-execute` — also used by `cc-safety-net` (1576★).
@@ -354,8 +368,8 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 
 | सतह | स्थिति |
 |---|---|
-| Harness | DeepSeek Harness `dsh-v0.3.0-rc.1` (2026-11-18 को अनुकूलित, पूरी gate श्रृंखला): इसका plugin config live settings अनुबंध है — हर फ़ील्ड `.volatile()` घोषित है, Loader `apply` को प्रति फ़ील्ड live reference देता है, और सहेजा संपादन बिना plugin remount किए चल रहे references में commit होता है, सीमा-बाहर मान कुछ लिखने से पहले schema द्वारा अस्वीकृत। जिन होस्ट का Schemastery `volatile()` से पुराना है (3.18.3 से पहले) वे भी इस प्लगइन को माउंट और चला सकते हैं — फ़ील्ड साधारण मान रह जाते हैं और live config फ़ॉर्म अनुपलब्ध रहता है — क्योंकि चिह्न मान लिया नहीं, capability probe से लगाया जाता है। इस लाइन का `Session.append` अब भी `ignorable` चिह्न नहीं लगा सकता (उसका तीसरा argument surface-intent बैग है, और envelope फ़ील्ड केवल stored-log पढ़ने के लिए बचता है), इसलिए पूरी `0.2-alpha` लाइन पहले append से पहले unmarked मानी जाती है और session-log ऑडिट डिफ़ॉल्ट रूप से बंद रहता है — `append` केवल `sourceEventSeqs`/`surfaceOp` पढ़ता है और envelope फ़्रीज़ करता है, इसलिए चिह्न लगाने का कोई code path नहीं; पहले की `0.1.7-alpha` (2026-11-18 अनुकूलित), `0.1.5-rc.2` (2026-11-18 अनुकूलित) और `0.1.3-alpha` लाइनें वही surface-only append signature रखती हैं, और हर `0.2`/`0.3` prerelease उन्हीं के साथ वर्गीकृत है (STABLE `0.2.x`/`0.3.x` release append probe को छोड़ी जाती है, इसलिए बहाल चिह्न सतह बिना नए plugin release के अपनाई जाती है)। उन लाइनों की log migrations unclassified plugin events अस्वीकार करती हैं, चिह्नित होने पर भी, इसलिए `0.1.3-alpha` होस्ट के लॉग खोलने से पहले v1 audit rows और `0.1.5-alpha` होस्ट द्वारा migrate करने से पहले v2 audit rows का `strip` करें (native v3 logs को केवल `repair` चाहिए)। |
-| Node | `^22.19.0 \|\| >=24.9.0` |
+| Harness | DeepSeek Harness `0.3.0` लाइन (rc.2-संगत): live `.volatile()` कॉन्फ़िग, capability-probed ऑडिट सिंक, 0.3.x plugin-record ऑडिट और वैकल्पिक स्वतंत्र JSONL लेजर। 0.3 से पुराने होस्ट marker-आधारित fallback और दस्तावेज़ित migration चेतावनियाँ बनाए रखते हैं। |
+| Node | `^24.22.3 \|\| >=26.13.1` |
 | प्लेटफ़ॉर्म | सभी (host + web settings client) |
 | मॉडल | कोई भी (deny/ask कारण tool results से दिखते हैं) |
 
@@ -372,7 +386,7 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 ## डेवलपमेंट
 
 ```sh
-pnpm install            # node ^22.19 || >=24.9
+pnpm install            # node ^24.22.3 || >=26.13.1
 pnpm run typecheck      # tsc, src + tests
 pnpm run lint           # eslint, src + tests + scripts
 pnpm test               # vitest: 24 spec files

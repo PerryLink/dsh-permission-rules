@@ -15,11 +15,13 @@ import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { request as httpRequest } from 'node:http'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { CallId } from './call-id.ts'
 import { PermissionRulesRemoteService } from '../src/remote-service.ts'
 import { PROXY_ENV_NAMES, NO_PROXY_ENV_NAMES } from '../src/proxy.ts'
 import { allowHostReason } from '../src/allow-host.ts'
 import { allowHostNotice, allowHostWorkspaces } from '../src/allow-host-notice.ts'
 import { parseRulesDocument } from '../src/rules.ts'
+import type { NetworkTarget } from '../src/rules.ts'
 import type { PermissionRulesRuntime } from '../src/runtime.ts'
 import { createLiveSession, dispatchPreExecute, makeAgent, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
 import type { Harness } from './harness.ts'
@@ -138,9 +140,107 @@ describe('sandbox preset → network mode mapping', () => {
     const harness = await mountNetwork({ mode: 'auto', autoFallback: 'allow-all' })
     expect(runtimeOf(harness).resolveNetworkMode().mode).toBe('allow-all')
   })
+
+  it('defaults autoFallback to deny-all when no sandbox-policy service exists', async () => {
+    const harness = await mountNetwork({ mode: 'auto' })
+    expect(runtimeOf(harness).resolveNetworkMode().mode).toBe('deny-all')
+  })
+
+  it('uses the session sandbox mode and treats the Auto Review preset as whitelist, not full-access', async () => {
+    const harness = await mountNetwork({ mode: 'auto', unlisted: 'ask' })
+    const runtime = runtimeOf(harness)
+    const policy = {
+      defaultMode: 'read-only',
+      resolve: () => ({ mode: 'danger-full-access' }),
+    }
+    harness.ctx.provide('sandboxPolicy', policy as never)
+    // Auto's fixed knob bundle is full-access sandbox + ask approval. The
+    // sandbox alone would map to allow-all; read the preset instead.
+    expect(runtime.resolveNetworkMode(harness.session).mode).toBe('allow-all')
+    harness.ctx.provide('permissionPresets', { current: () => 'auto' } as never)
+    expect(runtime.resolveNetworkMode(harness.session).mode).toBe('whitelist')
+  })
+
+  it('attributes the live proxy decision to the in-flight session mode and agent identity', async () => {
+    const cwd = tempWorkspace()
+    writeRules(cwd, 'rules:\n  - match: { agents: [main], tools: [bash], network: { domains: [allowed.example] } }\n    action: allow\n    reason: main agent may use the API\n')
+    const harness = await mountNetwork({ mode: 'auto', unlisted: 'ask' }, { cwd })
+    const runtime = runtimeOf(harness)
+    const policy = {
+      defaultMode: 'read-only',
+      resolve: () => ({ mode: 'workspace-write' }),
+    }
+    harness.ctx.provide('sandboxPolicy', policy as never)
+    try {
+      // Before attribution the host-level default is read-only: the
+      // agent-scoped allow rule cannot fire and the unlisted target is denied.
+      const before = (runtime as unknown as { decideProxyTarget(target: NetworkTarget): { action: string } })
+        .decideProxyTarget({ scheme: 'https', host: 'allowed.example', port: 443, ips: [] })
+      expect(before.action).toBe('deny')
+      // A live shell call carries both the session sandbox mode and the agent
+      // candidates. The same target now sees whitelist + the agent rule.
+      await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'echo hello' }, agent: harness.agent }))
+      const after = (runtime as unknown as { decideProxyTarget(target: NetworkTarget): { action: string } })
+        .decideProxyTarget({ scheme: 'https', host: 'allowed.example', port: 443, ips: [] })
+      expect(after.action).toBe('allow')
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
 })
 
 describe('proxy-layer blocks with attribution audit', () => {
+  it('uses the intersection when two sessions have shell executions in flight', async () => {
+    const cwdA = tempWorkspace()
+    const cwdB = tempWorkspace()
+    writeRules(cwdB, 'rules:\n  - match: { tools: [bash], network: { domains: [shared.example] } }\n    action: allow\n    reason: B allows shared\n')
+    const harness = await mountNetwork({ mode: 'whitelist', unlisted: 'deny' }, { cwd: cwdA })
+    const sessionB = createLiveSession(harness.ctx, SessionId('session-b'), { meta: { cwd: cwdB } })
+    const agentB = makeAgent(sessionB)
+    const runtime = runtimeOf(harness)
+    try {
+      await dispatchPreExecute(harness.ctx, makeExec({
+        callId: CallId('call-a'), name: 'bash', arguments: { command: 'echo a' }, agent: harness.agent,
+      }))
+      await dispatchPreExecute(harness.ctx, makeExec({
+        callId: CallId('call-b'), name: 'bash', arguments: { command: 'echo b' }, agent: agentB,
+      }))
+      // B (the newest shell) allows this target; A has no rules and denies it
+      // by the whitelist default. The proxy must not pick the newest session
+      // blindly, because it cannot know which session opened the connection.
+      const decision = (runtime as unknown as { decideProxyTarget(target: NetworkTarget): { action: string } })
+        .decideProxyTarget({ scheme: 'https', host: 'shared.example', port: 443, ips: [] })
+      expect(decision.action).toBe('deny')
+    } finally {
+      removeWorkspace(cwdA)
+      removeWorkspace(cwdB)
+    }
+  })
+
+  it('resolves a proxy-layer ask through the approval seam and honors only allowed-once', async () => {
+    const harness = await mountNetwork({ mode: 'whitelist', unlisted: 'ask' })
+    const runtime = runtimeOf(harness)
+    const target: NetworkTarget = { scheme: 'https', host: 'approval.example', port: 443, ips: [] }
+    const decide = (runtime as unknown as { decideProxyTargetWithApproval(target: NetworkTarget): Promise<{ action: string; reason?: string }> })
+      .decideProxyTargetWithApproval.bind(runtime)
+    await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'echo hello' }, agent: harness.agent }))
+    const requests: unknown[] = []
+    const request = vi.fn(async (input: unknown) => {
+      requests.push(input)
+      return 'allowed-once'
+    })
+    harness.ctx.provide('approval', { request } as never)
+    const allowed = await decide(target)
+    expect(allowed.action).toBe('allow')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(requests[0]).toMatchObject({ toolName: 'bash', callId: 'call-1' })
+
+    request.mockResolvedValue('rejected')
+    const rejected = await decide(target)
+    expect(rejected.action).toBe('deny')
+    expect(rejected.reason).toContain('network approval rejected')
+  })
+
   it('appends permissionRules/network to the owning session for a denied connection', async () => {
     const harness = await mountNetwork({ mode: 'deny-all' })
     const runtime = runtimeOf(harness)

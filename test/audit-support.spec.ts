@@ -76,14 +76,14 @@ describe('audit host-capability degradation', () => {
     }
   })
 
-  it('an unreadable peer version (profile install) fails closed: no audit row, one warning', async () => {
+  it('an unreadable peer version uses the available plugin-record capability instead of disabling audit', async () => {
     const cwd = tempWorkspace()
     // peerVersion() resolves the pinned peer's package.json through
     // createRequire; inside a profile install that lookup throws
-    // MODULE_NOT_FOUND, so the runtime sees null. A null version must count as
-    // "could be unmarked" rather than "assume marker-aware": assuming the
-    // latter lands one unmarked row per process start, and every unmarked row
-    // is what makes a session unresumable on stricter harness builds.
+    // MODULE_NOT_FOUND, so the runtime sees null. On 0.3.x the plugin-record
+    // appender is still resolvable from the host entrypoint; using it is
+    // safer AND keeps audit working. Only an unavailable capability falls
+    // back to the fail-closed marker gate.
     const harness = await mountHarness({ allowUnmarkedAudit: false }, { cwd })
     const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
     const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
@@ -91,11 +91,10 @@ describe('audit host-capability degradation', () => {
     try {
       await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
       await dispatchPreExecute(harness.ctx, makeExec({ name: 'glob', arguments: {}, agent: harness.agent }))
-      // No audit event ever entered the session log.
-      expect(harness.session.snapshotEvents().filter(event => event.type === 'permissionRules/decision')).toHaveLength(0)
-      // The warning fired exactly once and explains the degradation.
-      const unmarkedWarnings = warn.mock.calls.filter(([message]) => String(message).includes('ignorable'))
-      expect(unmarkedWarnings).toHaveLength(1)
+      const events = harness.session.snapshotEvents()
+      expect(events.filter(event => (event.type as string) === 'plugin:dsh-permission-rules/decision').length).toBeGreaterThan(0)
+      expect(events.filter(event => event.type === 'permissionRules/decision')).toHaveLength(0)
+      expect(warn.mock.calls.some(([message]) => String(message).includes('ignorable'))).toBe(false)
     } finally {
       versionSpy.mockRestore()
       warn.mockRestore()

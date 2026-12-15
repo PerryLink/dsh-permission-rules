@@ -12,9 +12,11 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { renameSync } from 'node:fs'
 import chokidar from 'chokidar'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
@@ -46,6 +48,10 @@ import { isMarkedAuditEvent } from './events.ts'
 import type { AuditAppend, AuditDecision, AuditNetworkBlock, DecisionOutcome, PassthroughReason } from './events.ts'
 import { loadAppendPluginRecord, PLUGIN_RECORD_PREFIX, supportsPluginRecordAudit } from './plugin-record.ts'
 import type { AppendPluginRecord } from './plugin-record.ts'
+import { touchesProtectedPolicyFile } from './policy-files.ts'
+import { redactSecrets } from './redaction.ts'
+import { descriptorFor, effectsFor, validateToolDescriptor } from './tool-capabilities.ts'
+import type { ToolCapabilityDescriptor } from './tool-capabilities.ts'
 
 export const name = 'permission-rules'
 
@@ -92,6 +98,8 @@ interface InFlightShell {
   readonly toolArgs?: string
   /** The attributed session's title, when the host's `sessionTitle` service has one. */
   readonly sessionTitle?: string
+  /** The shell execution's cancellation lifetime; proxy approvals ride it. */
+  readonly signal: AbortSignal
 }
 
 /** The network-capable tools whose unlisted calls fall back to the mode default at `tools/pre-execute`. */
@@ -205,6 +213,9 @@ export class PermissionRulesRuntime {
   /** In-flight bash/pwsh executions (insertion order = start order), for proxy-block attribution. */
   private readonly inFlight = new Map<string, InFlightShell>()
 
+  /** Caller-registered semantic tool descriptors, keyed by exact tool name. */
+  private readonly toolDescriptors = new Map<string, ToolCapabilityDescriptor>()
+
   /** The network proxy, when the policy is enabled and mounted. */
   private networkProxy: NetworkProxy | undefined
   /** Why the last proxy bind failed; undefined after a successful bind (drives the fail-closed shell guard). */
@@ -217,6 +228,19 @@ export class PermissionRulesRuntime {
 
   /** Restores the injected proxy environment (set after a successful bind). */
   private envRestore: (() => void) | undefined
+
+  /** One-time warning for a failing optional audit-ledger write. */
+  private ledgerWarned = false
+
+  /** Whether a monotonic `ctx.tools.guard()` was successfully registered. */
+  private guardRegistered = false
+
+  /** Per-session active policy profiles, backed by the optional state file. */
+  private readonly sessionProfiles = new Map<string, string>()
+  /** Per-session grants, keyed by session id then stable rule id. */
+  private readonly sessionGrants = new Map<string, Set<string>>()
+  private stateLoaded = false
+  private stateWarned = false
 
   /** The authoritative config source: the composition entry, replaced by the settings scope while attached. */
   private configSource: () => ResolvedConfig
@@ -231,6 +255,172 @@ export class PermissionRulesRuntime {
   /** The currently authoritative config (settings scope or composition entry). */
   get config(): ResolvedConfig {
     return this.configSource()
+  }
+
+  /**
+   * Register semantic capabilities for one tool. Intended for tool-plugin
+   * authors: call it from an effect and dispose the returned function with
+   * that effect. A later registration for the same name replaces the
+   * previous one. Descriptors only add matching information; they never
+   * permit a call by themselves.
+   * @param name - exact registered tool name.
+   * @param descriptor - effect labels and non-standard argument keys.
+   * @returns a disposer that restores the previous descriptor, if any.
+   */
+  describeTool(name: string, descriptor: ToolCapabilityDescriptor): () => void {
+    const validated = validateToolDescriptor(name, descriptor)
+    const previous = this.toolDescriptors.get(name)
+    this.toolDescriptors.set(name, validated)
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      if (previous === undefined) this.toolDescriptors.delete(name)
+      else this.toolDescriptors.set(name, previous)
+    }
+  }
+
+  /** Semantic effect labels for a tool, including `unknown` for unclassified tools. */
+  effectsOfTool(name: string): readonly string[] {
+    return effectsFor(name, this.toolDescriptors)
+  }
+
+  /** The descriptor's extra argument keys, when a descriptor is registered. */
+  private toolArgumentKeys(name: string): Pick<MatchContext, 'pathKeys' | 'commandKeys' | 'urlKeys'> {
+    const descriptor = descriptorFor(name, this.toolDescriptors)
+    return {
+      ...(descriptor?.pathKeys === undefined ? {} : { pathKeys: descriptor.pathKeys }),
+      ...(descriptor?.commandKeys === undefined ? {} : { commandKeys: descriptor.commandKeys }),
+      ...(descriptor?.urlKeys === undefined ? {} : { urlKeys: descriptor.urlKeys }),
+    }
+  }
+
+  /** The semantic portion of a MatchContext for one tool name. */
+  private toolMatchContext(name: string): Pick<MatchContext, 'effects' | 'pathKeys' | 'commandKeys' | 'urlKeys'> {
+    return {
+      effects: this.effectsOfTool(name),
+      ...this.toolArgumentKeys(name),
+    }
+  }
+
+  /** Where per-session profile choices are persisted. */
+  private profileStatePath(): string {
+    return this.config.statePath
+      ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'permission-rules', 'state.json')
+  }
+
+  /** Load persisted profile choices once, tolerating a missing or corrupt file. */
+  private loadProfileState(): void {
+    if (this.stateLoaded) return
+    this.stateLoaded = true
+    const path = this.profileStatePath()
+    if (!existsSync(path)) return
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8')) as { version?: unknown; profiles?: unknown; grants?: unknown }
+      if (parsed.version !== 1 || typeof parsed.profiles !== 'object' || parsed.profiles === null) throw new Error('unsupported state shape')
+      for (const [sessionId, profile] of Object.entries(parsed.profiles as Record<string, unknown>)) {
+        if (typeof profile === 'string' && profile.length > 0) this.sessionProfiles.set(sessionId, profile)
+      }
+      if (parsed.grants !== undefined) {
+        if (typeof parsed.grants !== 'object' || parsed.grants === null) throw new Error('unsupported grants shape')
+        for (const [sessionId, ids] of Object.entries(parsed.grants as Record<string, unknown>)) {
+          if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new Error('unsupported grant entry')
+          this.sessionGrants.set(sessionId, new Set(ids as string[]))
+        }
+      }
+    } catch (error: unknown) {
+      if (!this.stateWarned) {
+        this.stateWarned = true
+        this.ctx.logger.warn(`permission-rules: profile state at ${path} is unreadable (${error instanceof Error ? error.message : String(error)}); using in-memory/default profiles`)
+      }
+    }
+  }
+
+  /** Persist the current session-profile table after a user command. */
+  private saveProfileState(): void {
+    const path = this.profileStatePath()
+    const body = JSON.stringify({
+      version: 1,
+      profiles: Object.fromEntries(this.sessionProfiles),
+      grants: Object.fromEntries([...this.sessionGrants].map(([sessionId, ids]) => [sessionId, [...ids]])),
+    }, null, 2)
+    try {
+      mkdirSync(dirname(path), { recursive: true })
+      const temp = `${path}.${process.pid}.tmp`
+      writeFileSync(temp, `${body}\n`, { encoding: 'utf8', mode: 0o600 })
+      renameSync(temp, path)
+    } catch (error: unknown) {
+      if (!this.stateWarned) {
+        this.stateWarned = true
+        this.ctx.logger.warn(`permission-rules: could not persist profile state at ${path}: ${error instanceof Error ? error.message : String(error)}; the selection remains in memory`)
+      }
+    }
+  }
+
+  /** The active profile for a session (or the configured default when none is stored). */
+  profileOfSession(sessionId: string | undefined): string | undefined {
+    if (sessionId !== undefined) {
+      this.loadProfileState()
+      const selected = this.sessionProfiles.get(sessionId)
+      if (selected !== undefined) return selected
+    }
+    return this.config.defaultProfile
+  }
+
+  /**
+   * Set or clear one session's profile. The name is a small identifier
+   * rather than a path or expression; rule files match it with the
+   * `match.profiles` patterns. Returns false for an invalid name.
+   */
+  setSessionProfile(sessionId: string, profile: string | undefined): boolean {
+    const value = profile?.trim()
+    if (value !== undefined && value !== '' && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(value)) return false
+    this.loadProfileState()
+    if (value === undefined || value === '') this.sessionProfiles.delete(sessionId)
+    else this.sessionProfiles.set(sessionId, value)
+    this.saveProfileState()
+    return true
+  }
+
+  /** The profile names/patterns declared by the active chain, for `/rules profile`. */
+  private availableProfiles(loaded: LoadedRules): string[] {
+    const names = new Set<string>()
+    for (const rule of loaded.compiled.rules) {
+      for (const profile of rule.source.match.profiles ?? []) names.add(profile)
+    }
+    return [...names].sort()
+  }
+
+  /** Whether a user-issued session grant satisfies one rule's ask. */
+  private hasGrant(sessionId: string | undefined, ruleId: string): boolean {
+    if (sessionId === undefined) return false
+    this.loadProfileState()
+    return this.sessionGrants.get(sessionId)?.has(ruleId) === true
+  }
+
+  /** Grant one rule id for this session (the caller validated it is an ask rule). */
+  private grantRule(sessionId: string, ruleId: string): void {
+    this.loadProfileState()
+    const set = this.sessionGrants.get(sessionId) ?? new Set<string>()
+    set.add(ruleId)
+    this.sessionGrants.set(sessionId, set)
+    this.saveProfileState()
+  }
+
+  /** Revoke one rule id for this session. */
+  private revokeRule(sessionId: string, ruleId: string): void {
+    this.loadProfileState()
+    const set = this.sessionGrants.get(sessionId)
+    if (set === undefined) return
+    set.delete(ruleId)
+    if (set.size === 0) this.sessionGrants.delete(sessionId)
+    this.saveProfileState()
+  }
+
+  /** The rule ids currently granted in one session. */
+  private activeGrants(sessionId: string): string[] {
+    this.loadProfileState()
+    return [...(this.sessionGrants.get(sessionId) ?? [])].sort()
   }
 
   /** Rebind the config source (the settings section hooks call this on attach/detach/change). */
@@ -254,16 +444,19 @@ export class PermissionRulesRuntime {
    * files (project file under the session cwd — or an absolute `rulesFile`
    * — with `searchUp` also merging every parent directory's file on the
    * way to the root, else the configured fallback, else `[]`), followed by
-   * the built-in high-risk baseline when enabled. The baseline sits LAST so
-   * first-match semantics let any nearer user rule override it; with no
-   * user files it applies alone. Nearer files evaluate first, so a child
-   * can override a parent rule.
+   * the built-in high-risk baseline when enabled. By default the baseline is
+   * an IMMUTABLE FLOOR and sits FIRST, so no project or user rule can
+   * override a shipped deny/ask; `builtin.immutable: false` restores the
+   * historical order with the baseline last and user rules taking
+   * precedence. Nearer files evaluate first, so a child can override a
+   * parent rule within the same trust band.
    * @param cwd - the session's absolute workspace root.
    * @returns the absolute rule-file paths in effect, nearest first.
    */
   resolveSources(cwd: string): string[] {
     const user = this.resolveUserSources(cwd)
     const builtin = this.builtinSource()
+    if (builtin !== undefined && this.config.builtin.immutable) return [builtin, ...user]
     return builtin === undefined ? user : [...user, builtin]
   }
 
@@ -272,8 +465,8 @@ export class PermissionRulesRuntime {
     return this.config.builtin.enabled ? this.config.builtin.path : undefined
   }
 
-  /** The user rule files serving a workspace (project chain → fallback → empty), nearest first. */
-  private resolveUserSources(cwd: string): string[] {
+  /** The project-local rule files found for a workspace (no fallback), nearest first. */
+  private resolveProjectSources(cwd: string): string[] {
     if (this.config.searchUp) {
       const sources: string[] = []
       let dir = cwd
@@ -284,11 +477,38 @@ export class PermissionRulesRuntime {
         if (parent === dir) break
         dir = parent
       }
-      return sources.length === 0 ? this.resolveFallback() : sources
+      return sources
     }
     const projectPath = isAbsolute(this.config.rulesFile) ? this.config.rulesFile : join(cwd, this.config.rulesFile)
-    if (existsSync(projectPath)) return [projectPath]
-    return this.resolveFallback()
+    return existsSync(projectPath) ? [projectPath] : []
+  }
+
+  /** The user rule files serving a workspace (project chain → fallback → empty), nearest first. */
+  private resolveUserSources(cwd: string): string[] {
+    const project = this.resolveProjectSources(cwd)
+    return project.length === 0 ? this.resolveFallback() : project
+  }
+
+  /** Whether a project-local source is allowed to contribute allow rules. */
+  private isTrustedProjectSource(source: string): boolean {
+    if (this.config.projectRules === 'trusted') return true
+    const candidate = this.canonicalPath(source)
+    return this.config.trustedProjectRoots.some(root => {
+      const canonicalRoot = this.canonicalPath(root)
+      const rel = relative(canonicalRoot, candidate)
+      return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+    })
+  }
+
+  /** Resolve an existing path on the host, falling back to the lexical spelling. */
+  private canonicalPath(path: string): string {
+    const resolved = resolve(path)
+    try {
+      const real = realpathSync.native(resolved)
+      return process.platform === 'win32' ? real.toLowerCase() : real
+    } catch {
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    }
   }
 
   /** The configured fallback file when it exists, else `[]`. */
@@ -322,10 +542,30 @@ export class PermissionRulesRuntime {
     try {
       const compiledSources: CompiledRule[][] = []
       const issues: RuleFileIssue[] = []
+      const untrusted = new Set(
+        this.config.projectRules === 'trusted' || isAbsolute(this.config.rulesFile)
+          ? []
+          : this.resolveProjectSources(cwd).filter(source => !this.isTrustedProjectSource(source)),
+      )
       for (const path of sources) {
         const source = this.compileSourceFile(path)
-        compiledSources.push([...source.rules])
         for (const issue of source.issues) issues.push({ source: path, index: issue.index, message: issue.message })
+        if (untrusted.has(path)) {
+          const effective = source.rules.map(rule => {
+            if (rule.action !== 'allow') return rule
+            if (rule.enabled) {
+              issues.push({
+                source: path,
+                index: rule.index,
+                message: 'allow ignored: project policy is restrict-only (set projectRules: trusted or list this workspace in trustedProjectRoots)',
+              })
+            }
+            return { ...rule, enabled: false }
+          })
+          compiledSources.push(effective)
+        } else {
+          compiledSources.push([...source.rules])
+        }
       }
       const ruleset = mergeCompiledRules(compiledSources, this.compileOptions())
       return { cwd, sources, compiled: ruleset, ...(issues.length === 0 ? {} : { issues }) }
@@ -512,7 +752,102 @@ export class PermissionRulesRuntime {
    * @param exec - the pending call whose caller supplies the identity.
    */
   private matchContext(exec?: ToolExecution): MatchContext {
-    return { platform: process.platform, env: process.env, agents: agentCandidates(exec?.agent) }
+    const profile = this.profileOfSession(exec?.agent?.session.id)
+    return {
+      platform: process.platform,
+      env: process.env,
+      agents: agentCandidates(exec?.agent),
+      host: exec?.host?.id ?? 'local',
+      ...(profile === undefined ? {} : { profile }),
+      ...(exec === undefined ? {} : this.toolMatchContext(exec.name)),
+    }
+  }
+
+  /**
+   * The policy's own files for a workspace plus every other loaded source.
+   * The shipped baseline, an absolute rulesFile, the configured fallback,
+   * every watched project file, and the not-yet-created default project
+   * path are all protected: otherwise an agent could create the first rule
+   * file in a workspace and self-grant an allow.
+   */
+  private protectedPolicyPaths(cwd: string): readonly string[] {
+    const cfg = this.config
+    const set = new Set<string>(this.knownRuleSources())
+    if (cfg.builtin.enabled) set.add(cfg.builtin.path)
+    if (isAbsolute(cfg.rulesFile)) set.add(cfg.rulesFile)
+    else set.add(join(cwd, cfg.rulesFile))
+    if (cfg.fallbackPath !== undefined) set.add(isAbsolute(cfg.fallbackPath) ? cfg.fallbackPath : resolve(cfg.fallbackPath))
+    if (cfg.statePath !== undefined) set.add(cfg.statePath)
+    else set.add(this.profileStatePath())
+    if (cfg.auditLedgerPath !== undefined) set.add(cfg.auditLedgerPath)
+    for (const source of this.resolveUserSources(cwd)) set.add(source)
+    return [...set]
+  }
+
+  /**
+   * A hard pre-rule refusal when an agent tool call targets the permission
+   * policy itself. `protectPolicyFiles: false` opts out for deployments
+   * whose policy is owned by another editor channel. The settings RPC is
+   * not a tool call and never reaches this check.
+   */
+  private policyProtectionReason(exec: Readonly<ToolExecution>): string | undefined {
+    if (!this.config.protectPolicyFiles) return undefined
+    const cwd = exec.agent?.session.header.cwd ?? process.cwd()
+    if (!touchesProtectedPolicyFile(exec.name, exec.arguments, cwd, this.protectedPolicyPaths(cwd))) return undefined
+    return 'permission policy files are read-only to agents; use /rules or the settings page instead'
+  }
+
+  /**
+   * The monotonic guard registered on `ctx.tools` when the host provides
+   * one. `tools/pre-execute` is a cooperative waterfall: an earlier
+   * listener can claim the call and never reach this plugin. The guard runs
+   * after every pre-execute listener and approval, so a deny rule (or policy
+   * self-protection) cannot be turned back into permission by ordering.
+   * Only deny is monotonic by design; ask still has to remain in the
+   * waterfall because a guard has no approval outcome.
+   * @param exec - the prepared execution, after pre-execute and approval.
+   * @returns a denial reason, or undefined when no monotonic refusal applies.
+   */
+  guard(exec: Readonly<ToolExecution>): string | undefined {
+    if (!this.config.enforce) return undefined
+    const cwd = exec.agent?.session.header.cwd ?? process.cwd()
+    const mutable = exec as ToolExecution
+    let loaded: LoadedRules
+    try {
+      loaded = this.rulesFor(cwd)
+    } catch (error: unknown) {
+      return `permission policy unavailable: ${error instanceof Error ? error.message : String(error)}`
+    }
+    const deny = (reason: string): string => {
+      this.audit(mutable, loaded, undefined, 'deny', false, 'deny', reason)
+      return reason
+    }
+    const protection = this.policyProtectionReason(exec)
+    if (protection !== undefined) return deny(protection)
+    const inactive = this.proxyInactiveReason(mutable)
+    if (inactive !== undefined) return deny(inactive)
+    const remote = this.remoteHostNetworkReason(mutable)
+    if (remote !== undefined) return deny(remote)
+    if (this.missingPolicyApplies(cwd) && this.config.onMissingPolicy === 'deny') {
+      return deny(this.missingPolicyReason('deny'))
+    }
+    const hit = matchRules(loaded.compiled, exec.name, exec.arguments, cwd, this.matchContext(exec as ToolExecution))
+    if (hit !== undefined && hit.rule.action === 'deny') {
+      this.audit(mutable, loaded, hit, 'deny')
+      return hit.rule.reason
+    }
+    if (hit === undefined && this.webToolFallback(mutable) === 'deny') {
+      return deny(blockMessage(defaultDecision(this.resolveNetworkMode(exec.agent?.session).mode, this.config.network.unlisted)))
+    }
+    if (hit === undefined && this.config.defaultAction === 'deny') {
+      return deny(`permission policy default action is deny (no rule matched)`)
+    }
+    return undefined
+  }
+
+  /** Record that the mount registered the host's monotonic guard (used by `/rules doctor`). */
+  markGuardRegistered(): void {
+    this.guardRegistered = true
   }
 
   /**
@@ -539,6 +874,16 @@ export class PermissionRulesRuntime {
   async preExecute(exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> {
     const cwd = exec.agent?.session.header.cwd ?? process.cwd()
     const loaded = this.rulesFor(cwd)
+    const protection = this.policyProtectionReason(exec)
+    if (protection !== undefined) {
+      if (!this.config.enforce) {
+        const decision = await next()
+        this.audit(exec, loaded, undefined, decision.kind, true, 'deny', protection)
+        return decision
+      }
+      this.audit(exec, loaded, undefined, 'deny', false, 'deny', protection)
+      return { kind: 'deny', reason: protection }
+    }
     // Fail closed when the policy is enabled but its proxy never bound: a
     // shell call would then reach the network unadjudicated. This outranks
     // an `allow` rule (the rule allows the tool, not the unproxied egress).
@@ -552,6 +897,20 @@ export class PermissionRulesRuntime {
       this.audit(exec, loaded, undefined, 'deny', false, 'deny', inactive)
       return { kind: 'deny', reason: inactive }
     }
+    const remote = this.remoteHostNetworkReason(exec)
+    if (remote !== undefined) {
+      if (!this.config.enforce) {
+        const decision = await next()
+        this.audit(exec, loaded, undefined, decision.kind, true, 'deny', remote)
+        return decision
+      }
+      this.audit(exec, loaded, undefined, 'deny', false, 'deny', remote)
+      return { kind: 'deny', reason: remote }
+    }
+    if (this.missingPolicyApplies(cwd) && this.config.onMissingPolicy !== 'allow') {
+      const action = this.config.onMissingPolicy
+      return this.configuredDecision(exec, loaded, action, this.missingPolicyReason(action), next)
+    }
     const hit = matchRules(loaded.compiled, exec.name, exec.arguments, cwd, this.matchContext(exec))
     if (hit !== undefined && hit.rule.action !== 'allow') {
       const structured = hit.rule.network !== undefined
@@ -560,6 +919,13 @@ export class PermissionRulesRuntime {
         // Dry-run: match the rule, log what it WOULD do, and delegate.
         const decision = await next()
         this.audit(exec, loaded, hit, decision.kind, true)
+        return decision
+      }
+      if (hit.rule.action === 'ask' && this.hasGrant(exec.agent?.session.id, hit.rule.ruleId)) {
+        // User-issued session grant: satisfy this rule's ask but keep the
+        // call in the waterfall so every later listener still gets a say.
+        const decision = await next()
+        this.audit(exec, loaded, hit, decision.kind, false, undefined, undefined, true)
         return decision
       }
       const outcome: DecisionOutcome = hit.rule.action
@@ -577,11 +943,54 @@ export class PermissionRulesRuntime {
         this.audit(exec, loaded, undefined, fallback, false, fallback)
         return { kind: fallback, reason: blockMessage(defaultDecision(this.resolveNetworkMode(exec.agent?.session).mode, this.config.network.unlisted)) }
       }
+      if (this.config.defaultAction !== 'allow') {
+        const action = this.config.defaultAction
+        return this.configuredDecision(exec, loaded, action, `permission policy default action is ${action} (no rule matched)`, next)
+      }
     }
     if (isShellTool(exec.name)) this.markShell(exec)
     const decision = await next()
     this.audit(exec, loaded, hit, decision.kind)
     return decision
+  }
+
+  /**
+   * Whether the workspace has a user-authored policy (project file,
+   * absolute rulesFile, or fallback). The shipped baseline is not counted:
+   * `onMissingPolicy` exists for deployments that require an explicit
+   * per-workspace policy, not merely a baseline file.
+   */
+  private missingPolicyApplies(cwd: string): boolean {
+    if (this.config.onMissingPolicy === 'allow') return false
+    return this.resolveUserSources(cwd).length === 0
+  }
+
+  /** The model-facing reason for a missing-policy or default-action decision. */
+  private missingPolicyReason(action: 'deny' | 'ask'): string {
+    return action === 'deny'
+      ? 'permission policy is missing for this workspace (onMissingPolicy: deny)'
+      : 'permission policy is missing for this workspace (onMissingPolicy: ask)'
+  }
+
+  /**
+   * Apply a configured terminal action (missing policy or default action)
+   * through the same audit/dry-run path as a rule hit. The action is not a
+   * rule hit, so the row carries the action/outcome but no rule index.
+   */
+  private async configuredDecision(
+    exec: ToolExecution,
+    loaded: LoadedRules,
+    action: 'deny' | 'ask',
+    reason: string,
+    next: () => Promise<PreToolDecision>,
+  ): Promise<PreToolDecision> {
+    if (!this.config.enforce) {
+      const decision = await next()
+      this.audit(exec, loaded, undefined, decision.kind, true, action, reason)
+      return decision
+    }
+    this.audit(exec, loaded, undefined, action, false, action, reason)
+    return { kind: action, reason }
   }
 
   /**
@@ -625,6 +1034,22 @@ export class PermissionRulesRuntime {
   }
 
   /**
+   * The network proxy only covers this host's child processes. A shell call
+   * dispatched to another execution host has no route through it, so a
+   * restricting mode would silently become allow-all there. Refuse the call
+   * until the deployment explicitly chooses `network.mode: allow-all` (or
+   * disables the policy); this is the remote-execution twin of
+   * {@link proxyInactiveReason}.
+   */
+  private remoteHostNetworkReason(exec: ToolExecution): string | undefined {
+    const network = this.config.network
+    if (!network.enabled || !isShellTool(exec.name) || exec.host === undefined) return undefined
+    const { mode } = this.resolveNetworkMode(exec.agent?.session)
+    if (mode === 'allow-all') return undefined
+    return `[network: denied] shell execution targets remote host "${String(exec.host.id)}", but the permission-rules network proxy only governs this local host; in ${mode} mode the call is refused. Set network.mode: allow-all (or network.enabled: false) to accept that remote egress is unmanaged.`
+  }
+
+  /**
    * Append the log-only `permissionRules/decision` audit event for every
    * decision (passthrough included unless `audit: 'hits'`), requesting the
    * envelope's `ignorable: true` marker so any harness build can load the
@@ -657,9 +1082,31 @@ export class PermissionRulesRuntime {
    * @param modeDefault - the network mode-default action when no rule fired.
    * @param networkReason - the mode-default reason to record instead of the generic text (proxy-inactive denial).
    */
-  audit(exec: ToolExecution, loaded: LoadedRules, hit: RuleHit | undefined, outcome: DecisionOutcome, dryRun = false, modeDefault?: 'deny' | 'ask', networkReason?: string): void {
+  audit(exec: ToolExecution, loaded: LoadedRules, hit: RuleHit | undefined, outcome: DecisionOutcome, dryRun = false, modeDefault?: 'deny' | 'ask', networkReason?: string, granted = false): void {
     if (this.config.audit === 'hits' && hit === undefined && modeDefault === undefined) return
     const agent = exec.agent
+    const action = hit === undefined ? (modeDefault ?? 'passthrough') : hit.rule.action
+    const profile = this.profileOfSession(agent?.session.id)
+    const data: AuditDecision = {
+      toolName: exec.name,
+      callId: exec.callId,
+      source: hit === undefined ? (loaded.sources[0] ?? '') : (loaded.sources[hit.rule.sourceIndex] ?? ''),
+      action,
+      outcome,
+      cwd: loaded.cwd,
+      policyHash: this.policyHash(loaded, profile),
+      ...(profile === undefined ? {} : { profile }),
+      ...hit !== undefined ? { ruleIndex: hit.ruleIndex, ruleId: hit.rule.ruleId, reason: hit.rule.reason } : {},
+      ...hit === undefined && modeDefault === undefined ? { passthroughReason: this.passthroughReason(loaded) } : {},
+      ...modeDefault !== undefined ? { reason: networkReason ?? `${modeDefault === 'deny' ? '[network: denied]' : '[network: approval required]'} network mode default (no rule matched)` } : {},
+      ...dryRun ? { dryRun: true as const } : {},
+      ...granted ? { granted: true as const } : {},
+    }
+    // The ledger is deliberately independent of the session-log seam: it
+    // survives hosts where the session log cannot carry ignorable events and
+    // gives fleet consumers a path that does not depend on DSH's
+    // experimental plugin-record API.
+    this.appendAuditLedger('decision', data, agent)
     if (agent === undefined) return
     const pluginRecord = this.pluginRecordAppender()
     if (this.auditSupport === 'unsupported' && pluginRecord === null) return
@@ -676,19 +1123,7 @@ export class PermissionRulesRuntime {
       }
     }
     try {
-      const action = hit === undefined ? (modeDefault ?? 'passthrough') : hit.rule.action
-      const result = this.appendAudit(agent, {
-        toolName: exec.name,
-        callId: exec.callId,
-        source: hit === undefined ? (loaded.sources[0] ?? '') : (loaded.sources[hit.rule.sourceIndex] ?? ''),
-        action,
-        outcome,
-        cwd: loaded.cwd,
-        ...hit !== undefined ? { ruleIndex: hit.ruleIndex, ruleId: hit.rule.ruleId, reason: hit.rule.reason } : {},
-        ...hit === undefined && modeDefault === undefined ? { passthroughReason: this.passthroughReason(loaded) } : {},
-        ...modeDefault !== undefined ? { reason: networkReason ?? `${modeDefault === 'deny' ? '[network: denied]' : '[network: approval required]'} network mode default (no rule matched)` } : {},
-        ...dryRun ? { dryRun: true as const } : {},
-      }, pluginRecord)
+      const result = this.appendAudit(agent, data, pluginRecord)
       if (pluginRecord === null) this.probeAuditResult(result)
     } catch (error: unknown) {
       this.ctx.logger.warn(`permission-rules: audit append failed: ${String(error)}`)
@@ -733,6 +1168,59 @@ export class PermissionRulesRuntime {
     return (agent.session.append as unknown as AuditAppend)('permissionRules/decision', data, { ignorable: true })
   }
 
+  /**
+   * Stable fingerprint of the effective decision policy: rule content ids in
+   * evaluation order, whether each rule is enabled, and the configuration
+   * that can decide a call without a rule hit. Rule indices and absolute
+   * source paths are intentionally excluded so two hosts with the same
+   * policy content agree.
+   */
+  private policyHash(loaded: LoadedRules, profile?: string): string {
+    const payload = {
+      v: 1,
+      rules: loaded.compiled.rules.map(rule => [rule.ruleId, rule.enabled, rule.action]),
+      defaultAction: this.config.defaultAction,
+      onMissingPolicy: this.config.onMissingPolicy,
+      ...(profile === undefined ? {} : { profile }),
+      network: {
+        enabled: this.config.network.enabled,
+        mode: this.config.network.mode,
+        unlisted: this.config.network.unlisted,
+      },
+    }
+    return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16)
+  }
+
+  /**
+   * Mirror one audit row to the optional append-only JSONL ledger. The
+   * ledger is independent of session log format and of the experimental
+   * plugin-record API; failures are contained and warned once.
+   */
+  private appendAuditLedger(
+    kind: 'decision' | 'network',
+    data: AuditDecision | AuditNetworkBlock,
+    agent?: { readonly id: string; readonly session: { readonly id: string } },
+  ): void {
+    const path = this.config.auditLedgerPath
+    if (path === undefined) return
+    const entry = {
+      v: 1,
+      time: Date.now(),
+      kind,
+      ...(agent === undefined ? {} : { sessionId: agent.session.id, agentId: agent.id }),
+      data,
+    }
+    try {
+      mkdirSync(dirname(path), { recursive: true })
+      appendFileSync(path, `${JSON.stringify(entry)}\n`, { encoding: 'utf8', mode: 0o600 })
+    } catch (error: unknown) {
+      if (!this.ledgerWarned) {
+        this.ledgerWarned = true
+        this.ctx.logger.warn(`permission-rules: audit ledger write failed at ${path}: ${error instanceof Error ? error.message : String(error)} (decisions remain subject to the session sink)`)
+      }
+    }
+  }
+
   // --- Network policy ------------------------------------------------------
 
   /**
@@ -740,9 +1228,11 @@ export class PermissionRulesRuntime {
    * maps the official sandbox preset (`read-only` → deny-all,
    * `workspace-write` → whitelist, `danger-full-access` → allow-all) with
    * `network.autoFallback` covering hosts without the sandbox-policy
-   * service (rc.6 and friends stay permissive until configured). For web
-   * tools the SESSION's resolved mode is used; the proxy resolves without
-   * a session (its connections carry no session context).
+   * service. The official Auto Review preset also uses a full-access
+   * sandbox, but it is an approval-governed mode, so its network default is
+   * the whitelist rather than allow-all; that keeps the model reviewer from
+   * silently becoming the only control on per-connection egress. An explicit
+   * `network.mode` still wins.
    * @param session - optional session whose override outranks the default.
    * @returns the resolved mode plus the sandbox preset it came from.
    */
@@ -752,6 +1242,10 @@ export class PermissionRulesRuntime {
     const policy = this.ctx.get('sandboxPolicy') as { defaultMode?: string; resolve?: (request?: { session?: unknown }) => { mode?: string } } | undefined
     if (policy === undefined) return { mode: cfg.autoFallback, sandboxMode: undefined }
     const sandboxMode = session === undefined ? policy.defaultMode : policy.resolve?.({ session })?.mode ?? policy.defaultMode
+    if (session !== undefined) {
+      const permissionPresets = this.ctx.get('permissionPresets') as { current?: (session: unknown) => string } | undefined
+      if (permissionPresets?.current?.(session) === 'auto') return { mode: 'whitelist', sandboxMode }
+    }
     return { mode: networkModeForSandbox(sandboxMode, cfg.autoFallback), sandboxMode }
   }
 
@@ -771,12 +1265,126 @@ export class PermissionRulesRuntime {
    *   the current proxy attribution.
    */
   private decideProxyTarget(target: NetworkTarget, cwd?: string | null): NetworkDecision {
-    const { mode } = this.resolveNetworkMode()
-    return decideNetworkTarget(this.proxyChains(cwd), target, {
+    // A settings-page action names a workspace but is not an agent call; a
+    // live proxy connection is attributed to the current in-flight shell
+    // execution. Use that session for BOTH the rules chain and the
+    // session's sandbox/approval mode. The old code read the deployment
+    // default here, so a session switched to read-only still reached the
+    // network under the default workspace-write mode.
+    const attribution = cwd === undefined ? this.proxyAttribution() : undefined
+    if (cwd === undefined) {
+      const ambiguous = this.ambiguousProxySessions()
+      if (ambiguous !== undefined) return ambiguous(target)
+    }
+    const session = attribution?.agent?.session
+    const { mode } = this.resolveNetworkMode(session)
+    const profile = this.profileOfSession(attribution?.agent?.session.id)
+    const context = {
+      ...(attribution?.agent === undefined ? {} : { agents: attribution.agents ?? [] }),
+      host: 'local',
+      ...(profile === undefined ? {} : { profile }),
+    }
+    return decideNetworkTarget(this.proxyChains(cwd, attribution), target, {
       mode,
       unlisted: this.config.network.unlisted,
       loopback: this.config.network.loopback,
+      context,
     })
+  }
+
+  /**
+   * When more than one session has shell executions in flight, the proxy
+   * cannot know which session opened a given TCP connection. Making that
+   * ambiguity safe matters more than guessing newest: the decision must be
+   * the intersection of every candidate session's policy, and an `ask`
+   * from the intersection is refused (there is no single agent to attach
+   * the approval to). A single session with several shells is unambiguous
+   * and keeps the ordinary path.
+   */
+  private ambiguousProxySessions(): ((target: NetworkTarget) => NetworkDecision) | undefined {
+    const live = this.liveInFlight()
+    if (live.length === 0) return undefined
+    const bySession = new Map<string, InFlightShell>()
+    for (const entry of live) {
+      const key = entry.agent?.session.id ?? ''
+      const previous = bySession.get(key)
+      if (previous === undefined || entry.startedAt > previous.startedAt) bySession.set(key, entry)
+    }
+    if (bySession.size <= 1) return undefined
+    return (target: NetworkTarget): NetworkDecision => {
+      const rank = { allow: 0, ask: 1, deny: 2 } as const
+      let worst: NetworkDecision | undefined
+      for (const entry of bySession.values()) {
+        const session = entry.agent?.session
+        const cwd = session?.header.cwd
+        const { mode } = this.resolveNetworkMode(session)
+        const profile = this.profileOfSession(session?.id)
+        const context = {
+          ...(entry.agent === undefined ? {} : { agents: agentCandidates(entry.agent) }),
+          host: 'local',
+          ...(profile === undefined ? {} : { profile }),
+        }
+        const decision = decideNetworkTarget(
+          this.proxyChains(cwd === undefined || cwd === '' ? null : cwd, undefined),
+          target,
+          { mode, unlisted: this.config.network.unlisted, loopback: this.config.network.loopback, context },
+        )
+        if (worst === undefined || rank[decision.action] > rank[worst.action]) worst = decision
+      }
+      if (worst === undefined) return { action: 'deny', matched: false, mode: this.resolveNetworkMode().mode }
+      if (worst.action === 'ask') {
+        return {
+          ...worst,
+          action: 'deny',
+          reason: 'network approval cannot be routed: multiple sessions have in-flight shell executions',
+        }
+      }
+      return worst
+    }
+  }
+
+  /**
+   * The proxy's decision entry point. A rule or mode-default `ask` is
+   * resolved through the official approval seam using the shell call that
+   * is currently in flight; without a live session, an open turn, or a
+   * composed answerer it stays the historical blocked-pending-approval
+   * result. Only `allowed-once` opens the connection — the plugin never
+   * caches a grant and never turns an unrelated approval into network
+   * permission.
+   */
+  private async decideProxyTargetWithApproval(target: NetworkTarget): Promise<NetworkDecision> {
+    const decision = this.decideProxyTarget(target)
+    if (decision.action !== 'ask') return decision
+    const attribution = this.newestInFlight()
+    const approval = this.ctx.get('approval') as {
+      request?: (request: {
+        agent: NonNullable<ToolExecution['agent']>
+        toolName: string
+        callId?: ToolExecution['callId']
+        reason?: string
+        signal?: AbortSignal
+      }) => Promise<string>
+    } | undefined
+    if (attribution?.agent === undefined || typeof approval?.request !== 'function') return decision
+    const reason = decision.reason ?? decision.rule?.reason ?? 'network target requires approval'
+    let outcome: string
+    try {
+      outcome = await approval.request({
+        agent: attribution.agent,
+        toolName: attribution.toolName,
+        ...(attribution.callId !== undefined ? { callId: attribution.callId as ToolExecution['callId'] } : {}),
+        reason,
+        signal: attribution.signal,
+      })
+    } catch (error: unknown) {
+      return { ...decision, action: 'deny', reason: `network approval unavailable: ${error instanceof Error ? error.message : String(error)}` }
+    }
+    if (outcome === 'allowed-once') return { ...decision, action: 'allow' }
+    return {
+      ...decision,
+      action: 'deny',
+      reason: `network approval ${outcome === 'rejected' ? 'rejected' : outcome === 'cancelled' ? 'cancelled' : 'unavailable'}`,
+    }
   }
 
   /**
@@ -787,10 +1395,10 @@ export class PermissionRulesRuntime {
    * loaded, the returning list is empty so the mode default (fail-closed)
    * applies rather than borrowing another workspace's rules.
    */
-  private proxyChains(cwd?: string | null): NetworkChain[] {
+  private proxyChains(cwd?: string | null, attribution = this.proxyAttribution()): NetworkChain[] {
     const effective = cwd === null
       ? undefined
-      : cwd ?? this.proxyAttribution()?.agent?.session.header.cwd
+      : cwd ?? attribution?.agent?.session.header.cwd
     if (effective !== undefined && effective !== '') {
       const key = this.cacheKey(effective)
       const loaded = this.byCwd.get(key)
@@ -863,6 +1471,7 @@ export class PermissionRulesRuntime {
       toolName: exec.name,
       ...(toolArgs !== undefined ? { toolArgs } : {}),
       ...(sessionTitle !== undefined ? { sessionTitle } : {}),
+      signal: exec.signal,
     })
   }
 
@@ -873,24 +1482,42 @@ export class PermissionRulesRuntime {
 
   /** The newest in-flight shell execution within the TTL, or undefined (best-effort attribution). */
   private proxyAttribution(): ProxyAttribution | undefined {
-    const cutoff = Date.now() - IN_FLIGHT_TTL_MS
+    const newest = this.newestInFlight()
+    return newest === undefined
+      ? undefined
+      : {
+          tool: newest.tool,
+          toolName: newest.toolName,
+          ...(newest.callId !== undefined ? { callId: newest.callId as CallId } : {}),
+          ...(newest.agent !== undefined ? { agent: newest.agent } : {}),
+          ...(newest.agent !== undefined ? { agents: agentCandidates(newest.agent) } : {}),
+          ...(newest.toolArgs !== undefined ? { toolArgs: newest.toolArgs } : {}),
+          ...(newest.sessionTitle !== undefined ? { sessionTitle: newest.sessionTitle } : {}),
+        }
+  }
+
+  /** The newest live in-flight shell execution, dropping stale entries. */
+  private newestInFlight(): InFlightShell | undefined {
+    const live = this.liveInFlight()
     let newest: InFlightShell | undefined
+    for (const entry of live) {
+      if (newest === undefined || entry.startedAt > newest.startedAt) newest = entry
+    }
+    return newest
+  }
+
+  /** Live in-flight shell executions, dropping stale entries. */
+  private liveInFlight(): InFlightShell[] {
+    const cutoff = Date.now() - IN_FLIGHT_TTL_MS
+    const live: InFlightShell[] = []
     for (const entry of this.inFlight.values()) {
       if (entry.startedAt < cutoff) {
         this.inFlight.delete(String(entry.callId))
         continue
       }
-      if (newest === undefined || entry.startedAt > newest.startedAt) newest = entry
+      live.push(entry)
     }
-    if (newest === undefined) return undefined
-    return {
-      tool: newest.tool,
-      toolName: newest.toolName,
-      ...(newest.callId !== undefined ? { callId: newest.callId as CallId } : {}),
-      ...(newest.agent !== undefined ? { agent: newest.agent } : {}),
-      ...(newest.toolArgs !== undefined ? { toolArgs: newest.toolArgs } : {}),
-      ...(newest.sessionTitle !== undefined ? { sessionTitle: newest.sessionTitle } : {}),
-    }
+    return live
   }
 
   /**
@@ -919,20 +1546,6 @@ export class PermissionRulesRuntime {
    */
   private auditNetworkBlock(record: NetworkBlockRecord, attribution: ProxyAttribution | undefined): void {
     const agent = attribution?.agent
-    const pluginRecord = this.pluginRecordAppender()
-    if (agent === undefined || (this.auditSupport === 'unsupported' && pluginRecord === null)) return
-    if (this.auditSupport === 'unknown' && !this.config.allowUnmarkedAudit) {
-      if (pluginRecord !== null) {
-        this.auditSupport = 'supported'
-      } else {
-        const version = this.peerVersion()
-        if (version === null || isUnmarkedHostVersion(version)) {
-          this.auditSupport = 'unsupported'
-          this.warnUnmarkedAuditHost()
-          return
-        }
-      }
-    }
     const data: AuditNetworkBlock = {
       kind: 'block',
       tool: record.tool,
@@ -948,6 +1561,22 @@ export class PermissionRulesRuntime {
       ...(record.ruleIndex !== undefined ? { ruleIndex: record.ruleIndex } : {}),
       ...(record.reason !== undefined ? { reason: record.reason } : {}),
       time: record.time,
+    }
+    this.appendAuditLedger('network', data, agent)
+    if (agent === undefined) return
+    const pluginRecord = this.pluginRecordAppender()
+    if (this.auditSupport === 'unsupported' && pluginRecord === null) return
+    if (this.auditSupport === 'unknown' && !this.config.allowUnmarkedAudit) {
+      if (pluginRecord !== null) {
+        this.auditSupport = 'supported'
+      } else {
+        const version = this.peerVersion()
+        if (version === null || isUnmarkedHostVersion(version)) {
+          this.auditSupport = 'unsupported'
+          this.warnUnmarkedAuditHost()
+          return
+        }
+      }
     }
     try {
       const result = pluginRecord !== null
@@ -982,7 +1611,7 @@ export class PermissionRulesRuntime {
       bind: cfg.proxyBind,
       port: cfg.proxyPort,
       maxRecent: cfg.proxyMaxRecent,
-      decide: target => this.decideProxyTarget(target),
+      decide: target => this.decideProxyTargetWithApproval(target),
       attribution: () => this.proxyAttribution(),
       onBlock: (record, attribution) => this.auditNetworkBlock(record, attribution),
       logger: this.ctx.logger,
@@ -1372,9 +2001,15 @@ export class PermissionRulesRuntime {
     }
   }
 
-  /** 0.3.0-rc.2+ plugin-record appender, or `null` on older/unresolvable hosts. */
+  /**
+   * Plugin-record appender. The API is present in the 0.3.x line; when the
+   * host package version is unresolvable (the normal profile-install case),
+   * probe the API instead of treating the unknown version as "no audit".
+   * Known pre-0.3.0-rc.2 versions keep the legacy marked-append probe.
+   */
   private pluginRecordAppender(): AppendPluginRecord | null {
-    if (!supportsPluginRecordAudit(this.peerVersion())) return null
+    const version = this.peerVersion()
+    if (version !== null && !supportsPluginRecordAudit(version)) return null
     return loadAppendPluginRecord()
   }
 
@@ -1424,6 +2059,30 @@ export class PermissionRulesRuntime {
     if (verb === 'network') {
       if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
       return this.networkCommand(prose)
+    }
+    if (verb === 'doctor') {
+      if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
+      return this.doctorCommand(invocation, cwd, prose)
+    }
+    if (verb === 'profile') {
+      if (rest.length > 1) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
+      if (rest.length === 1) {
+        const requested = rest[0] as string
+        const value = requested.toLowerCase() === 'none' ? undefined : requested
+        if (value !== undefined && !this.setSessionProfile(invocation.agent.session.id, value)) {
+          return { kind: 'error', text: prose.invalidProfile(requested) }
+        }
+        if (value === undefined) this.setSessionProfile(invocation.agent.session.id, undefined)
+      }
+      return this.profileCommand(invocation, cwd, prose)
+    }
+    if (verb === 'grants') {
+      if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
+      return this.grantsStatus(invocation, cwd, prose)
+    }
+    if (verb === 'grant' || verb === 'revoke') {
+      if (rest.length !== 1) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
+      return this.grantCommand(verb, invocation, rest[0] as string, cwd, prose)
     }
     if (verb === 'decisions') {
       if (rest.length > 1) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
@@ -1494,6 +2153,8 @@ export class PermissionRulesRuntime {
     const agentSelectors: string[] = []
     let testCwd: string | undefined
     let testPlatform: string | undefined
+    let testHost: string | undefined
+    let testProfile: string | undefined
     let parsed = nextToken(rest)
     while (parsed !== undefined && parsed.token.startsWith('--')) {
       const flag = parsed.token
@@ -1512,6 +2173,10 @@ export class PermissionRulesRuntime {
       } else if (flag === '--platform') {
         if (!PLATFORMS.includes(value.token)) return { kind: 'error', text: prose.testBadPlatform(value.token) }
         testPlatform = value.token
+      } else if (flag === '--host') {
+        testHost = value.token
+      } else if (flag === '--profile') {
+        testProfile = value.token
       } else {
         return { kind: 'error', text: prose.testUnknownFlag(flag) }
       }
@@ -1534,10 +2199,14 @@ export class PermissionRulesRuntime {
     } catch (error: unknown) {
       return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
     }
+    const effectiveProfile = testProfile ?? this.profileOfSession(invocation.agent.session.id)
     const context: MatchContext = {
       platform: testPlatform ?? process.platform,
       env: Object.keys(envOverrides).length === 0 ? process.env : { ...process.env, ...envOverrides },
       agents: agentSelectors.length > 0 ? agentSelectors : agentCandidates(invocation.agent),
+      host: testHost ?? 'local',
+      ...(effectiveProfile === undefined ? {} : { profile: effectiveProfile }),
+      ...this.toolMatchContext(tool),
     }
     const hit = matchRules(loaded.compiled, tool, args, evalCwd, context)
     return {
@@ -1595,6 +2264,90 @@ export class PermissionRulesRuntime {
       }
     }
     return { kind: snapshot.proxyActive ? 'success' : 'error', text: lines.join('\n') }
+  }
+
+  /** Render the active session profile and the rule-declared profile names. */
+  private profileCommand(invocation: CommandInvocation, cwd: string, prose: UiProse): CommandResult {
+    let available: string[]
+    try {
+      available = this.availableProfiles(this.rulesFor(cwd))
+    } catch {
+      available = []
+    }
+    const active = this.profileOfSession(invocation.agent.session.id) ?? 'none'
+    const lines = [
+      prose.profileHeader,
+      `- active=${active}`,
+      `- available=${available.length === 0 ? 'none' : available.join(', ')}`,
+    ]
+    return { kind: 'success', text: lines.join('\n') }
+  }
+
+  /** Show the session's grants and every active ask rule id that can be granted. */
+  private grantsStatus(invocation: CommandInvocation, cwd: string, prose: UiProse): CommandResult {
+    let askRules: string[]
+    try {
+      askRules = this.rulesFor(cwd).compiled.rules
+        .filter(rule => rule.enabled && rule.action === 'ask')
+        .map(rule => `#${rule.index + 1}:${rule.ruleId}`)
+    } catch {
+      askRules = []
+    }
+    const active = this.activeGrants(invocation.agent.session.id)
+    return {
+      kind: 'success',
+      text: [
+        prose.grantHeader,
+        `- active=${active.length === 0 ? 'none' : active.join(', ')}`,
+        `- ask=${askRules.length === 0 ? 'none' : askRules.join(', ')}`,
+      ].join('\n'),
+    }
+  }
+
+  /** Apply one grant/revoke action after validating it against the active chain. */
+  private grantCommand(verb: 'grant' | 'revoke', invocation: CommandInvocation, ruleId: string, cwd: string, prose: UiProse): CommandResult {
+    if (verb === 'revoke') {
+      this.revokeRule(invocation.agent.session.id, ruleId)
+      return this.grantsStatus(invocation, cwd, prose)
+    }
+    let rule: CompiledRule | undefined
+    try {
+      rule = this.rulesFor(cwd).compiled.rules.find(candidate => candidate.ruleId === ruleId)
+    } catch (error: unknown) {
+      return { kind: 'error', text: prose.grantError(error instanceof Error ? error.message : String(error)) }
+    }
+    if (rule === undefined) return { kind: 'error', text: prose.grantError(`no active rule with id "${ruleId}" (run /rules grants)`) }
+    if (rule.action !== 'ask') return { kind: 'error', text: prose.grantError(`rule "${ruleId}" is ${rule.action}, not ask`) }
+    this.grantRule(invocation.agent.session.id, ruleId)
+    return this.grantsStatus(invocation, cwd, prose)
+  }
+
+  /**
+   * `/rules doctor`: make the enforcement grade visible instead of letting
+   * users infer it from a deny/allow list. The key=value vocabulary is
+   * intentionally stable and matches config keys and known gaps; the header
+   * alone is localized.
+   */
+  private doctorCommand(invocation: CommandInvocation, cwd: string, prose: UiProse): CommandResult {
+    let loaded: LoadedRules | undefined
+    try {
+      loaded = this.rulesFor(cwd)
+    } catch {
+      loaded = undefined
+    }
+    const { mode, sandboxMode } = this.resolveNetworkMode(invocation.agent.session)
+    const presets = this.ctx.get('permissionPresets') as { current?: (session: unknown) => string } | undefined
+    const hasLedger = this.config.auditLedgerPath !== undefined
+    const lines = [
+      prose.doctorHeader,
+      `- enforce=${this.config.enforce} guard=${this.guardRegistered ? 'monotonic' : 'not-available'} sessionAudit=${this.auditSupport} pluginRecord=${this.pluginRecordAppender() !== null ? 'available' : 'unavailable'} ledger=${hasLedger ? 'configured' : 'off'}`,
+      `- policy=sources:${loaded?.sources.length ?? 'unreadable'} rules:${loaded?.compiled.rules.length ?? 'unreadable'} issues:${loaded?.issues?.length ?? 0} defaultAction=${this.config.defaultAction} onMissingPolicy=${this.config.onMissingPolicy} missingPolicyNow=${this.missingPolicyApplies(cwd)}`,
+      `- trust=builtinImmutable:${this.config.builtin.immutable} projectRules=${this.config.projectRules} protectPolicyFiles=${this.config.protectPolicyFiles}`,
+      `- network=enabled:${this.config.network.enabled} configured:${this.config.network.mode} effective:${mode} sandbox:${sandboxMode ?? 'unknown'} fallback:${this.config.network.autoFallback} proxy:${this.proxyActive() ? 'active' : 'inactive'} loopback:${this.config.network.loopback}`,
+      `- session=permissionPreset:${presets?.current?.(invocation.agent.session) ?? 'unknown'} profile:${this.profileOfSession(invocation.agent.session.id) ?? 'none'} host:local`,
+      `- coverage=remoteShell:${this.config.network.enabled && mode !== 'allow-all' ? 'fail-closed' : 'unmanaged'} hostFetch:uncovered ptcDirectEffects:uncovered browserMcpTraffic:tool-rules-only`,
+    ]
+    return { kind: 'success', text: lines.join('\n') }
   }
 
   /**
@@ -1907,6 +2660,13 @@ export class PermissionRulesRuntime {
   }
 }
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** The active permission-rules runtime (tool-descriptor and policy introspection API). */
+    permissionRulesRuntime: PermissionRulesRuntime
+  }
+}
+
 /**
  * Mount the plugin: resolve config, validate deployment-level rule files,
  * register the pre-execute listener and the `/rules` command.
@@ -1924,6 +2684,17 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
   runtime.validateDeploymentFiles()
   ctx.provide('permissionRulesRuntime', runtime)
   ctx.on('tools/pre-execute', (exec, next) => runtime.preExecute(exec, next))
+  // DSH 0.3.0 provides a monotonic guard after the extensible pre-execute
+  // waterfall. Feature-detect it so older harness lines keep working; on
+  // those lines the deny result remains subject to listener ordering, which
+  // the README documents.
+  const guardedTools = ctx.tools as unknown as {
+    guard?: (guard: (exec: Readonly<ToolExecution>) => string | { reason: string; info?: unknown } | undefined) => () => void
+  }
+  if (typeof guardedTools.guard === 'function') {
+    ctx.effect(() => guardedTools.guard!(exec => runtime.guard(exec)), 'permission-rules monotonic guard')
+    runtime.markGuardRegistered()
+  }
   ctx.on('tools/post-execute', (exec, _result, next) => {
     runtime.unmarkShell(exec)
     return next()
@@ -1933,8 +2704,8 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
   // attachNetworkProxy() is pending would otherwise lose the /rules command.
   ctx.commands.register({
     name: 'rules',
-    description: 'list, reload, audit, dry-test, or inspect the network policy of the active permission rules for this workspace',
-    input: { hint: '[list | reload | network | decisions [n] | test [--cwd <dir>] [--env K=V] [--agent <sel>] [--platform <name>] <tool> <json-args>]' },
+    description: 'list, reload, audit, dry-test, inspect the network policy, or report enforcement coverage for this workspace',
+    input: { hint: '[list | reload | profile [name|none] | grants | grant <rule-id> | revoke <rule-id> | doctor | network | decisions [n] | test [--cwd <dir>] [--env K=V] [--agent <sel>] [--profile <name>] [--platform <name>] [--host <id>] <tool> <json-args>]' },
     handler: invocation => runtime.command(invocation),
   })
   // Issue #49: a broken rule used to be visible only as one line in the host
@@ -2113,7 +2884,7 @@ function extractToolArgs(exec: ToolExecution): string | undefined {
     if (typeof rendered !== 'string') return undefined
     text = rendered
   }
-  const value = text.trim()
+  const value = redactSecrets(text.trim())
   if (value === '') return undefined
   return value.length > TOOL_ARGS_LIMIT ? `${value.slice(0, TOOL_ARGS_LIMIT - 1)}…` : value
 }

@@ -44,6 +44,7 @@ export interface MockSubagents {
 export interface MockTools {
   get(_name: string): undefined
   restrict(_filter: unknown): () => void
+  guard(guard: (exec: Readonly<ToolExecution>) => string | { reason: string; info?: unknown } | undefined): () => void
 }
 
 /**
@@ -164,6 +165,8 @@ export interface Harness {
   readonly injected: UserMessage[]
   readonly cwd: string
   readonly subagents: MockSubagents
+  /** Monotonic guards registered through `ctx.tools.guard()`, for direct integration assertions. */
+  readonly guards: ((exec: Readonly<ToolExecution>) => string | { reason: string; info?: unknown } | undefined)[]
 }
 
 /**
@@ -200,7 +203,18 @@ export async function mountHarness(
   if (options.approval === true) await ctx.plugin(ApprovalService, {})
   const subagents = makeSubagents(options.reviewer ?? (() => ({ decision: 'allow', reason: 'looks safe' })))
   ctx.provide('subagents', subagents as never)
-  ctx.provide('tools', { get: () => undefined, restrict: () => () => undefined } as never)
+  const guards: Harness['guards'] = []
+  ctx.provide('tools', {
+    get: () => undefined,
+    restrict: () => () => undefined,
+    guard: (guard: Harness['guards'][number]) => {
+      guards.push(guard)
+      return () => {
+        const index = guards.indexOf(guard)
+        if (index >= 0) guards.splice(index, 1)
+      }
+    },
+  } as never)
   await ctx.plugin(Commands)
   const plugin = await import('../src/index.ts')
   // Watch off by default: only the chokidar-mocked watch.spec passes
@@ -214,10 +228,21 @@ export async function mountHarness(
   // probe; the degradation default itself is covered by
   // test/audit-support.spec.ts (which simulates the unmarked lines through
   // the peer-version seam).
-  await ctx.plugin(plugin as unknown as import('@deepseek-ai/cordis').Plugin, { watch: false, allowUnmarkedAudit: true, network: { enabled: false }, builtin: { enabled: false }, ...pluginConfig })
+  // Most historical specs exercise project allow rules. The package default
+  // is `projectRules: 'restrict-only'`; opt the shared test fixture into the
+  // trusted mode and let the hardening spec override it explicitly.
+  await ctx.plugin(plugin as unknown as import('@deepseek-ai/cordis').Plugin, {
+    watch: false,
+    allowUnmarkedAudit: true,
+    projectRules: 'trusted',
+    statePath: join(cwd, '.permission-rules-state.json'),
+    network: { enabled: false },
+    builtin: { enabled: false },
+    ...pluginConfig,
+  })
   const injected: UserMessage[] = []
   const agent = makeAgent(session, injected)
-  return { ctx, session, agent, injected, cwd, subagents }
+  return { ctx, session, agent, injected, cwd, subagents, guards }
 }
 
 /** Dispatch the `tools/pre-execute` waterfall with a downstream decision. */

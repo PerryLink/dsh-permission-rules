@@ -174,8 +174,12 @@ export interface ProxyAttribution {
   readonly toolArgs?: string
   /** The attributed session's title, when available (see {@link NetworkBlockRecord.sessionTitle}). */
   readonly sessionTitle?: string
+  /** Agent-identity candidates recorded while the shell was in flight. */
+  readonly agents?: readonly string[]
   readonly agent?: {
+    readonly id: string
     readonly session: {
+      readonly id: string
       /** The session header the block's workspace is read from. */
       readonly header: { readonly cwd?: string }
       /**
@@ -195,8 +199,8 @@ export interface NetworkProxyOptions {
   readonly port: number
   /** Cap on recent-block records kept in memory. */
   readonly maxRecent: number
-  /** Decision function supplied by the runtime (rules + mode). */
-  readonly decide: (target: NetworkTarget) => NetworkDecision
+  /** Decision function supplied by the runtime (rules + mode, possibly asynchronous approval). */
+  readonly decide: (target: NetworkTarget) => NetworkDecision | Promise<NetworkDecision>
   /** Current attribution (newest in-flight shell execution), or undefined. */
   readonly attribution?: () => ProxyAttribution | undefined
   /** Called for every blocked connection, after the response is sent. */
@@ -553,7 +557,9 @@ export class NetworkProxy {
       matched: decision.matched,
       source: decision.source ?? '',
       ...(decision.ruleIndex !== undefined ? { ruleIndex: decision.ruleIndex } : {}),
-      ...(decision.rule !== undefined ? { reason: decision.rule.reason } : {}),
+      ...(decision.reason !== undefined
+        ? { reason: decision.reason }
+        : decision.rule !== undefined ? { reason: decision.rule.reason } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
       ...(attribution?.toolName !== undefined ? { toolName: attribution.toolName } : {}),
       ...(attribution?.toolArgs !== undefined ? { toolArgs: attribution.toolArgs } : {}),

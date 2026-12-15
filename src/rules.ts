@@ -136,6 +136,26 @@ export interface RuleMatchDoc {
   params: Record<string, string[]>
   /** Workspace-path globs/regexes; ANY candidate matching ANY pattern satisfies the dimension. */
   paths: string[]
+  /**
+   * Absolute-host-path globs/regexes. Every `paths` candidate is resolved
+   * against the workspace root and matched in its absolute spelling, so
+   * paths outside the workspace (for example `~/.ssh/id_rsa` or
+   * `/etc/shadow`) can be governed too. Absent by default; omitting the field
+   * keeps existing rule fingerprints unchanged.
+   */
+  absolutePaths?: string[]
+  /**
+   * Semantic effect labels a tool call must have (ANY match). Labels come
+   * from the tool descriptor registry; an unclassified tool has the explicit
+   * `unknown` effect. Absent means the dimension is unrestricted.
+   */
+  effects?: string[]
+  /**
+   * Policy-profile names this rule belongs to (ANY match). A rule with this
+   * field fires only while the session's active profile is one of these
+   * names; rules without it always participate.
+   */
+  profiles?: string[]
   /** Argument keys that must be ABSENT; every listed key must be missing. */
   absent: string[]
   /**
@@ -167,6 +187,11 @@ export interface WhenDoc {
   env: Record<string, string[]>
   /** Platform names; ANY match satisfies the dimension. */
   platform: string[]
+  /**
+   * Execution-host selectors (glob against the host id; `local` names the
+   * local host). ANY match satisfies the dimension. Absent means every host.
+   */
+  host?: string[]
 }
 
 /**
@@ -247,10 +272,17 @@ export interface CompiledRule {
   /** Param key → positive/negative pattern lists. */
   readonly params: ReadonlyMap<string, { positive: readonly RegExp[]; negative: readonly RegExp[] }>
   readonly paths: readonly RegExp[]
+  /** Absolute host path patterns, when this rule has that dimension. */
+  readonly absolutePaths?: readonly RegExp[]
+  /** Semantic effect globs, when this rule has that dimension. */
+  readonly effects?: readonly RegExp[]
+  /** Policy-profile globs, when this rule has that dimension. */
+  readonly profiles?: readonly RegExp[]
   readonly absent: readonly string[]
   readonly when?: {
     readonly env: ReadonlyMap<string, readonly RegExp[]>
     readonly platform: readonly string[]
+    readonly host?: readonly RegExp[]
   }
   /** Compiled `argv` dimensions, when this rule has command-decomposition scope. */
   readonly argv?: CompiledArgv
@@ -333,6 +365,19 @@ export interface MatchContext {
    * means the identity is unknown and agent-scoped rules never match.
    */
   readonly agents?: readonly string[]
+  /**
+   * Execution-host id, or `local` for the local host. Omitted for callers
+   * that do not know the execution target; they behave as the local host.
+   */
+  readonly host?: string
+  /** Semantic effect labels for the pending tool; omitted means none are known. */
+  readonly effects?: readonly string[]
+  /** Tool-declared extra argument keys (descriptor registry). */
+  readonly pathKeys?: readonly string[]
+  readonly commandKeys?: readonly string[]
+  readonly urlKeys?: readonly string[]
+  /** Active session profile; omitted means no profile is selected. */
+  readonly profile?: string
 }
 
 /**
@@ -511,11 +556,15 @@ function compileRule(entry: RuleDocEntry, sourceIndex: number, options: CompileO
     params.set(key, compileParamPatterns(key, patterns, options))
   }
   const paths = entry.match.paths.map(pattern => compilePathPattern(pattern, options))
+  const absolutePaths = entry.match.absolutePaths?.map(pattern => compilePathPattern(pattern, options))
+  const effects = entry.match.effects?.map(pattern => compileToolPattern(pattern, options.maxGlobStars))
+  const profiles = entry.match.profiles?.map(pattern => compileToolPattern(pattern, options.maxGlobStars))
   const env = new Map<string, readonly RegExp[]>()
   for (const [key, patterns] of Object.entries(entry.match.when.env)) {
     env.set(key, patterns.map(pattern => compileValuePattern(pattern, options.patternMode, options.maxGlobStars)))
   }
   const argv = entry.match.argv === undefined ? undefined : compileArgv(entry.match.argv, options)
+  const whenHost = entry.match.when.host?.map(pattern => compileToolPattern(pattern, options.maxGlobStars))
   return {
     index: entry.index,
     sourceIndex,
@@ -529,8 +578,17 @@ function compileRule(entry: RuleDocEntry, sourceIndex: number, options: CompileO
     agents,
     params,
     paths,
+    ...(absolutePaths === undefined ? {} : { absolutePaths }),
+    ...(effects === undefined ? {} : { effects }),
+    ...(profiles === undefined ? {} : { profiles }),
     absent: entry.match.absent,
-    ...(env.size === 0 && entry.match.when.platform.length === 0 ? {} : { when: { env, platform: entry.match.when.platform } }),
+    ...(env.size === 0 && entry.match.when.platform.length === 0 && whenHost === undefined
+      ? {}
+      : { when: {
+          env,
+          platform: entry.match.when.platform,
+          ...(whenHost === undefined ? {} : { host: whenHost }),
+        } }),
     ...(argv === undefined ? {} : { argv }),
     ...(entry.match.network === undefined ? {} : { network: compileNetwork(entry.match.network, options.maxGlobStars) }),
     source: entry,
@@ -575,17 +633,21 @@ export function matchRules(
   context: MatchContext = {},
 ): RuleHit | undefined {
   const argRecord = isRecord(args) ? args : undefined
+  const allowRealpath = context.host === undefined || context.host === 'local'
   const pathCache: PathMatchCache = { realRoot: undefined, realRootResolved: false, realCandidates: new Map() }
   for (const rule of ruleset.rules) {
     if (!rule.enabled) continue
     if (!matchTools(rule, toolName)) continue
     if (!matchAgents(rule, context)) continue
     if (!matchWhen(rule, context)) continue
+    if (!matchEffects(rule, context)) continue
+    if (!matchProfiles(rule, context)) continue
     if (rule.params.size > 0 && (argRecord === undefined || !matchParams(rule, argRecord))) continue
     if (rule.absent.length > 0 && !matchAbsent(rule, argRecord)) continue
-    if (rule.argv !== undefined && (argRecord === undefined || !matchArgv(rule, argRecord))) continue
-    if (rule.paths.length > 0 && (argRecord === undefined || !matchPaths(rule, argRecord, cwd, ruleset.caseInsensitivePaths, pathCache))) continue
-    if (rule.network !== undefined && (argRecord === undefined || !matchNetwork(rule, argRecord))) continue
+    if (rule.argv !== undefined && (argRecord === undefined || !matchArgv(rule, argRecord, context.commandKeys))) continue
+    if (rule.paths.length > 0 && (argRecord === undefined || !matchPaths(rule, argRecord, cwd, ruleset.caseInsensitivePaths, allowRealpath, pathCache, context.pathKeys))) continue
+    if (rule.absolutePaths !== undefined && (argRecord === undefined || !matchAbsolutePaths(rule, argRecord, cwd, allowRealpath, pathCache, context.pathKeys, context.commandKeys))) continue
+    if (rule.network !== undefined && (argRecord === undefined || !matchNetwork(rule, argRecord, context.urlKeys, context.commandKeys))) continue
     return { ruleIndex: rule.index, rule }
   }
   return undefined
@@ -615,7 +677,7 @@ export function findUnreachableRules(ruleset: CompiledRuleset): number[] {
 
 /** Whether every match dimension of one rule is empty. */
 function isCatchAll(rule: CompiledRule): boolean {
-  return rule.tools.length === 0 && rule.agents.length === 0 && rule.params.size === 0 && rule.paths.length === 0 && rule.absent.length === 0 && rule.when === undefined && rule.argv === undefined && rule.network === undefined
+  return rule.tools.length === 0 && rule.agents.length === 0 && rule.params.size === 0 && rule.paths.length === 0 && rule.absolutePaths === undefined && rule.effects === undefined && rule.profiles === undefined && rule.absent.length === 0 && rule.when === undefined && rule.argv === undefined && rule.network === undefined
 }
 
 /**
@@ -639,6 +701,9 @@ export function describeRule(rule: CompiledRule, tokens: DescribeTokens, source?
     .join(' ')
   if (params.length > 0) parts.push(`${tokens.params}:${params}`)
   if (rule.source.match.paths.length > 0) parts.push(`${tokens.paths}:${rule.source.match.paths.join(',')}`)
+  if ((rule.source.match.absolutePaths?.length ?? 0) > 0) parts.push(`${tokens.absolutePaths}:${(rule.source.match.absolutePaths ?? []).join(',')}`)
+  if ((rule.source.match.effects?.length ?? 0) > 0) parts.push(`${tokens.effects}:${(rule.source.match.effects ?? []).join(',')}`)
+  if ((rule.source.match.profiles?.length ?? 0) > 0) parts.push(`${tokens.profiles}:${(rule.source.match.profiles ?? []).join(',')}`)
   if (rule.source.match.absent.length > 0) parts.push(`${tokens.absent}:${rule.source.match.absent.join(',')}`)
   const argvDoc = rule.source.match.argv
   if (argvDoc !== undefined) {
@@ -653,7 +718,9 @@ export function describeRule(rule: CompiledRule, tokens: DescribeTokens, source?
     .map(([key, patterns]) => `${key}=${patterns.join('|')}`)
     .join(' ')
   const platformPart = rule.source.match.when.platform.length > 0 ? `${tokens.platform}:${rule.source.match.when.platform.join(',')}` : ''
-  if (whenParts.length > 0 || platformPart.length > 0) parts.push(`${tokens.when}:${whenParts}${whenParts.length > 0 && platformPart.length > 0 ? ' ' : ''}${platformPart}`)
+  const hostPart = (rule.source.match.when.host?.length ?? 0) > 0 ? `${tokens.host}:${(rule.source.match.when.host ?? []).join(',')}` : ''
+  const whenPieces = [whenParts, platformPart, hostPart].filter(piece => piece.length > 0)
+  if (whenPieces.length > 0) parts.push(`${tokens.when}:${whenPieces.join(' ')}`)
   const networkParts: string[] = []
   if (rule.source.match.network !== undefined) {
     if (rule.source.match.network.domains.length > 0) networkParts.push(`${tokens.domains}:${rule.source.match.network.domains.join(',')}`)
@@ -677,9 +744,13 @@ export interface DescribeTokens {
   readonly agents: string
   readonly params: string
   readonly paths: string
+  readonly absolutePaths: string
+  readonly effects: string
+  readonly profiles: string
   readonly absent: string
   readonly when: string
   readonly platform: string
+  readonly host: string
   readonly argv: string
   readonly network: string
   readonly domains: string
@@ -756,10 +827,10 @@ function matchAbsent(rule: CompiledRule, argRecord: Record<string, unknown> | un
  * `--recursive --force` / `-r -f` spellings also produce the canonical
  * `-rf` token.
  */
-function matchArgv(rule: CompiledRule, args: Record<string, unknown>): boolean {
+function matchArgv(rule: CompiledRule, args: Record<string, unknown>, extraKeys: readonly string[] = []): boolean {
   const argv = rule.argv
   if (argv === undefined) return true
-  const commands = normalizeExpandedCommands(extractCommandCandidates(args).flatMap(text => expandShellCommand(text)))
+  const commands = normalizeExpandedCommands(extractCommandCandidates(args, extraKeys).flatMap(text => expandShellCommand(text)))
   if (commands.length === 0) return false
   // Every field must hold for ONE simple command (or one of its nested
   // candidates). Stitching command A's command word to command B's token
@@ -873,7 +944,15 @@ function canonicalShellArgs(command: string, args: readonly string[]): string[] 
 }
 
 /** Collect command-string candidates from tool arguments (the documented command keys, any depth). */
-function extractCommandCandidates(args: Record<string, unknown>): string[] {
+/**
+ * Collect command-shaped string arguments at any nesting depth (capped at
+ * {@link MAX_ARGUMENT_DEPTH}): the values under the documented command keys.
+ * Shared with the policy-file self-protection guard so both seams read a
+ * command with the same extractor.
+ * @param args - the parsed tool arguments.
+ * @returns command strings in argument key order (duplicates kept).
+ */
+export function extractCommandCandidates(args: Record<string, unknown>, extraKeys: readonly string[] = []): string[] {
   const candidates: string[] = []
   const walk = (node: unknown, depth: number): void => {
     if (depth > MAX_ARGUMENT_DEPTH) return
@@ -883,7 +962,7 @@ function extractCommandCandidates(args: Record<string, unknown>): string[] {
     }
     if (typeof node !== 'object' || node === null) return
     for (const [key, value] of Object.entries(node)) {
-      if (COMMAND_CANDIDATE_KEYS.includes(key) && typeof value === 'string') candidates.push(value)
+      if ((COMMAND_CANDIDATE_KEYS.includes(key) || extraKeys.includes(key)) && typeof value === 'string') candidates.push(value)
       walk(value, depth + 1)
     }
   }
@@ -896,6 +975,10 @@ export function matchWhen(rule: CompiledRule, context: MatchContext): boolean {
   const when = rule.when
   if (when === undefined) return true
   if (when.platform.length > 0 && !when.platform.includes(context.platform ?? process.platform)) return false
+  if (when.host !== undefined && when.host.length > 0) {
+    const host = context.host ?? 'local'
+    if (!when.host.some(regex => regex.test(host))) return false
+  }
   const env = context.env ?? process.env
   for (const [key, patterns] of when.env) {
     const value = env[key]
@@ -911,6 +994,8 @@ interface PathMatchCache {
   realRootResolved: boolean
   /** Raw candidate → workspace-relative real path, `''` when it does not resolve in-root. */
   readonly realCandidates: Map<string, string>
+  /** Lazily resolved absolute candidates for one call. */
+  absoluteCandidates?: readonly string[]
 }
 
 /**
@@ -925,8 +1010,8 @@ interface PathMatchCache {
  * @param cache - per-evaluation memo so several path rules share one root
  *   probe and one realpath probe per distinct candidate.
  */
-function matchPaths(rule: CompiledRule, args: Record<string, unknown>, cwd: string, caseInsensitive: boolean, cache: PathMatchCache): boolean {
-  const candidates = [...new Set(extractPathCandidates(args))]
+function matchPaths(rule: CompiledRule, args: Record<string, unknown>, cwd: string, caseInsensitive: boolean, allowRealpath: boolean, cache: PathMatchCache, extraKeys: readonly string[] = []): boolean {
+  const candidates = [...new Set(extractPathCandidates(args, extraKeys))]
   if (candidates.length === 0) return false
   const matches = (candidate: string): boolean => rule.paths.some(regex => regex.test(candidate))
   for (const candidate of candidates) {
@@ -936,7 +1021,7 @@ function matchPaths(rule: CompiledRule, args: Record<string, unknown>, cwd: stri
       cache.realRoot = realRootOf(cwd)
       cache.realRootResolved = true
     }
-    if (cache.realRoot === undefined) continue
+    if (!allowRealpath || cache.realRoot === undefined) continue
     let real = cache.realCandidates.get(candidate)
     if (real === undefined) {
       real = realRelativePath(cwd, candidate, cache.realRoot, caseInsensitive) ?? ''
@@ -945,6 +1030,74 @@ function matchPaths(rule: CompiledRule, args: Record<string, unknown>, cwd: stri
     if (real.length > 0 && real !== lexical && matches(real)) return true
   }
   return false
+}
+
+/**
+ * Collect the raw candidates an absolute-path rule evaluates: path-shaped
+ * argument values plus the command words' arguments and redirects, so
+ * `cat /etc/shadow`, `rm -rf ~/.ssh`, and `read { path: '/etc/shadow' }`
+ * all reach the same matcher. This is syntax-level extraction, not shell
+ * expansion; command substitution and scripts remain outside it.
+ */
+function absolutePathInputs(args: Record<string, unknown>, extraPathKeys: readonly string[] = [], extraCommandKeys: readonly string[] = []): string[] {
+  const inputs = [...extractPathCandidates(args, extraPathKeys)]
+  for (const text of extractCommandCandidates(args, extraCommandKeys)) {
+    for (const command of expandShellCommand(text)) {
+      inputs.push(...command.args, ...command.redirects)
+    }
+  }
+  return inputs
+}
+
+/** Resolve one candidate against the workspace root and render a host absolute path. */
+function absoluteOf(cwd: string, candidate: string): string | undefined {
+  const root = parseAbsolute(toPosix(cwd))
+  if (root === undefined) return undefined
+  const resolved = resolveAgainst(root, toPosix(candidate))
+  if (!isHostAbsolute(resolved)) return undefined
+  return renderPath(resolved)
+}
+
+/**
+ * Resolve absolute candidates once per call, adding the real path for local
+ * files on a best-effort basis. A remote execution host skips the local
+ * realpath probe: its path namespace is not this host's. The lexical
+ * absolute spelling still participates, so a remote rule sees the path the
+ * model named without pretending to know the remote symlink layout.
+ */
+function absolutePathCandidates(args: Record<string, unknown>, cwd: string, allowRealpath: boolean, extraPathKeys: readonly string[] = [], extraCommandKeys: readonly string[] = []): string[] {
+  const out = new Set<string>()
+  for (const candidate of absolutePathInputs(args, extraPathKeys, extraCommandKeys)) {
+    const lexical = absoluteOf(cwd, candidate)
+    if (lexical === undefined) continue
+    out.add(lexical)
+    if (!allowRealpath) continue
+    const real = realpathOfDeepest(lexical)
+    if (real !== undefined) out.add(stripWindowsNamespace(toPosix(real)))
+  }
+  return [...out]
+}
+
+/**
+ * Whether a rule's absolutePaths dimension holds: at least one resolved host
+ * path matches. Patterns are anchored path globs/regexes, like `paths`, but
+ * they see absolute spellings and are not dropped for being outside the
+ * workspace. Realpath is additive, never a replacement for the lexical
+ * spelling.
+ */
+function matchAbsolutePaths(
+  rule: CompiledRule,
+  args: Record<string, unknown>,
+  cwd: string,
+  allowRealpath: boolean,
+  cache: PathMatchCache,
+  extraPathKeys: readonly string[] = [],
+  extraCommandKeys: readonly string[] = [],
+): boolean {
+  if (cache.absoluteCandidates === undefined) {
+    cache.absoluteCandidates = absolutePathCandidates(args, cwd, allowRealpath, extraPathKeys, extraCommandKeys)
+  }
+  return cache.absoluteCandidates.some(candidate => (rule.absolutePaths ?? []).some(regex => regex.test(candidate)))
 }
 
 /** Tool-name patterns are always globs (a tool name is not a path). */
@@ -1092,15 +1245,21 @@ function ruleFingerprint(entry: RuleDocEntry): string {
 function parseMatch(raw: unknown, at: string): RuleMatchDoc {
   if (raw === undefined) return { tools: [], agents: [], params: {}, paths: [], absent: [], when: { env: {}, platform: [] } }
   const record = asRecord(raw, `${at}.match`)
-  const unknownFields = Object.keys(record).filter(key => key !== 'tools' && key !== 'agents' && key !== 'params' && key !== 'paths' && key !== 'absent' && key !== 'when' && key !== 'argv' && key !== 'network')
+  const unknownFields = Object.keys(record).filter(key => key !== 'tools' && key !== 'agents' && key !== 'params' && key !== 'paths' && key !== 'absolutePaths' && key !== 'effects' && key !== 'profiles' && key !== 'absent' && key !== 'when' && key !== 'argv' && key !== 'network')
   if (unknownFields.length > 0) {
-    throw new RuleError(`${at}.match: unknown field${unknownFields.length > 1 ? 's' : ''} ${unknownFields.map(k => JSON.stringify(k)).join(', ')} (allowed: tools, agents, params, paths, absent, when, argv, network)`)
+    throw new RuleError(`${at}.match: unknown field${unknownFields.length > 1 ? 's' : ''} ${unknownFields.map(k => JSON.stringify(k)).join(', ')} (allowed: tools, agents, params, paths, absolutePaths, effects, profiles, absent, when, argv, network)`)
   }
+  const absolutePaths = record['absolutePaths']
+  const effects = record['effects']
+  const profiles = record['profiles']
   return {
     tools: parseStringList(record['tools'], `${at}.match.tools`),
     agents: parseStringList(record['agents'], `${at}.match.agents`),
     params: parseParams(record['params'], `${at}.match.params`),
     paths: parseStringList(record['paths'], `${at}.match.paths`),
+    ...(absolutePaths === undefined ? {} : { absolutePaths: parseStringList(absolutePaths, `${at}.match.absolutePaths`) }),
+    ...(effects === undefined ? {} : { effects: parseStringList(effects, `${at}.match.effects`) }),
+    ...(profiles === undefined ? {} : { profiles: parseStringList(profiles, `${at}.match.profiles`) }),
     absent: parseStringList(record['absent'], `${at}.match.absent`),
     when: parseWhen(record['when'], `${at}.match.when`),
     ...(record['argv'] === undefined ? {} : { argv: parseArgv(record['argv'], `${at}.match.argv`) }),
@@ -1147,9 +1306,9 @@ function parseParams(raw: unknown, at: string): Record<string, string[]> {
 function parseWhen(raw: unknown, at: string): WhenDoc {
   if (raw === undefined) return { env: {}, platform: [] }
   const record = asRecord(raw, at)
-  const unknownFields = Object.keys(record).filter(key => key !== 'env' && key !== 'platform')
+  const unknownFields = Object.keys(record).filter(key => key !== 'env' && key !== 'platform' && key !== 'host')
   if (unknownFields.length > 0) {
-    throw new RuleError(`${at}: unknown field${unknownFields.length > 1 ? 's' : ''} ${unknownFields.map(k => JSON.stringify(k)).join(', ')} (allowed: env, platform)`)
+    throw new RuleError(`${at}: unknown field${unknownFields.length > 1 ? 's' : ''} ${unknownFields.map(k => JSON.stringify(k)).join(', ')} (allowed: env, platform, host)`)
   }
   const env: Record<string, string[]> = {}
   const rawEnv = record['env']
@@ -1168,7 +1327,8 @@ function parseWhen(raw: unknown, at: string): WhenDoc {
       throw new RuleError(`${at}.platform: unknown platform ${JSON.stringify(name)} (allowed: ${PLATFORMS.map(p => JSON.stringify(p)).join(', ')})`)
     }
   }
-  return { env, platform }
+  const host = parseStringList(record['host'], `${at}.host`)
+  return { env, platform, ...(record['host'] === undefined ? {} : { host }) }
 }
 
 /**
@@ -1281,7 +1441,7 @@ export const PATH_CANDIDATE_KEYS: readonly string[] = [
  * @param args - the parsed tool arguments.
  * @returns candidate strings in argument key order (duplicates kept).
  */
-export function extractPathCandidates(args: Record<string, unknown>): string[] {
+export function extractPathCandidates(args: Record<string, unknown>, extraKeys: readonly string[] = []): string[] {
   const candidates: string[] = []
   const walk = (node: unknown, depth: number): void => {
     if (depth > MAX_ARGUMENT_DEPTH) return
@@ -1291,7 +1451,7 @@ export function extractPathCandidates(args: Record<string, unknown>): string[] {
     }
     if (typeof node !== 'object' || node === null) return
     for (const [key, value] of Object.entries(node)) {
-      if (PATH_CANDIDATE_KEYS.includes(key)) {
+      if (PATH_CANDIDATE_KEYS.includes(key) || extraKeys.includes(key)) {
         if (typeof value === 'string') candidates.push(value)
         else if (Array.isArray(value)) {
           for (const element of value) {
@@ -1349,7 +1509,7 @@ export function isShellTool(toolName: string): boolean {
  * @param args - the parsed tool arguments.
  * @returns raw candidate strings, each already an http(s) URL or a bare host.
  */
-export function extractUrlCandidates(args: Record<string, unknown>): string[] {
+export function extractUrlCandidates(args: Record<string, unknown>, extraUrlKeys: readonly string[] = [], extraCommandKeys: readonly string[] = []): string[] {
   const candidates: string[] = []
   const walk = (node: unknown, depth: number): void => {
     if (depth > MAX_ARGUMENT_DEPTH) return
@@ -1359,7 +1519,7 @@ export function extractUrlCandidates(args: Record<string, unknown>): string[] {
     }
     if (typeof node !== 'object' || node === null) return
     for (const [key, value] of Object.entries(node)) {
-      if (URL_CANDIDATE_KEYS.includes(key)) {
+      if (URL_CANDIDATE_KEYS.includes(key) || extraUrlKeys.includes(key)) {
         if (typeof value === 'string') candidates.push(value)
         else if (Array.isArray(value)) {
           for (const element of value) {
@@ -1367,7 +1527,7 @@ export function extractUrlCandidates(args: Record<string, unknown>): string[] {
           }
         }
       }
-      if (COMMAND_CANDIDATE_KEYS.includes(key) && typeof value === 'string') {
+      if ((COMMAND_CANDIDATE_KEYS.includes(key) || extraCommandKeys.includes(key)) && typeof value === 'string') {
         for (const match of value.matchAll(EMBEDDED_URL)) candidates.push(match[0])
       }
       walk(value, depth + 1)
@@ -1579,13 +1739,27 @@ function compileNetwork(doc: NetworkDoc, maxGlobStars: number): CompiledNetwork 
  * dimension. Calls without any URL candidate can never satisfy a
  * network-scoped rule (like the paths dimension).
  */
-function matchNetwork(rule: CompiledRule, args: Record<string, unknown>): boolean {
+function matchNetwork(rule: CompiledRule, args: Record<string, unknown>, extraUrlKeys: readonly string[] = [], extraCommandKeys: readonly string[] = []): boolean {
   const network = rule.network
   if (network === undefined) return true
-  const targets = extractUrlCandidates(args)
+  const targets = extractUrlCandidates(args, extraUrlKeys, extraCommandKeys)
     .map(parseUrlTarget)
     .filter((target): target is NetworkTarget => target !== undefined)
   return targets.some(target => targetMatchesNetwork(target, network))
+}
+
+/** Whether a rule's semantic effect dimension matches the pending tool. */
+function matchEffects(rule: CompiledRule, context: MatchContext): boolean {
+  if (rule.effects === undefined) return true
+  const effects = context.effects ?? []
+  return rule.effects.some(pattern => effects.some(effect => pattern.test(effect)))
+}
+
+/** Whether a rule's optional profile scope contains the active session profile. */
+function matchProfiles(rule: CompiledRule, context: MatchContext): boolean {
+  if (rule.profiles === undefined) return true
+  if (context.profile === undefined) return false
+  return rule.profiles.some(pattern => pattern.test(context.profile as string))
 }
 
 /**

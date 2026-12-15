@@ -10,7 +10,7 @@
 
 Un middleware de permisos declarativo al estilo Claude Code para DeepSeek Harness: las reglas deciden lo conocido y un modelo revisor decide lo desconocido; además incluye una política de red de nivel de proceso al estilo Codex y un proxy local que gobiernan la salida de los subprocesos de shell.
 
-Última verificación: DeepSeek Harness `dsh-v0.3.0-rc.1` (2026-12-12).
+Objetivo de compatibilidad: DeepSeek Harness `dsh-v0.3.0-rc.2` (la captura de portada es de rc.1).
 
 [Instalar](#instalación-en-tres-pasos) · [Configuración](#configuración) · [FAQ](#faq) · [简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
 
@@ -18,7 +18,7 @@ Un middleware de permisos declarativo al estilo Claude Code para DeepSeek Harnes
 [![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.2%20%3C0.4.0-4B67B4?style=flat-square&labelColor=2B3245)](#compatibilidad)
 [![npm](https://img.shields.io/npm/v/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
 [![CI](https://img.shields.io/github/actions/workflow/status/PerryLink/dsh-permission-rules/ci.yml?branch=main&label=CI&style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/actions/workflows/ci.yml)
-[![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24.9-339933?style=flat-square&labelColor=2B3245)](#compatibilidad)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-339933?style=flat-square&labelColor=2B3245)](#compatibilidad)
 
 [![Stars](https://img.shields.io/github/stars/PerryLink/dsh-permission-rules?style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/stargazers)
 [![npm downloads](https://img.shields.io/npm/dm/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
@@ -110,7 +110,7 @@ Todos los plugins de PerryLink figuran en el mercado integrado de DSH Desktop: *
 Cada acierto **y** cada paso directo se audita como evento de sesión `permissionRules/decision` (solo registro: no se inyecta nada extra en el contexto del modelo). Las filas de acierto llevan un `ruleId` estable (un `id` explícito o una huella de contenido `auto:<16 hex>`; `ruleIndex` se conserva); las filas de paso directo llevan `passthroughReason` (`no-match` / `rules-not-loaded` / `out-of-scope`), para que un libro mayor entre sesiones y hosts agregue decisiones por regla y distinga el tráfico rutinario de una política degradada.
 
 - **Coincidencia rica** — globs de nombre de herramienta (incluido `mcp__*`), selectores de identidad de agente (`main` / `subagent` / `preset:*`), globs **o** regex de claves/valores de argumentos (con negación `!pattern` y la dimensión de clave `absent`), globs de rutas relativas al workspace a **cualquier profundidad**, condiciones de host `when` (variables de entorno, plataforma) y **descomposición de comandos de shell** (`argv`: palabra de comando, tokens de argumento, firma de tubería) para coincidencias precisas a nivel de token.
-- **Línea base de alto riesgo integrada** — un conjunto deny/ask incluido (comandos destructivos, escalada de privilegios, descarga y ejecución, rutas sensibles) activado por defecto y añadido tras las reglas de usuario, de modo que una regla más cercana puede anularlo; se controla con `builtin.enabled`.
+- **Línea base de alto riesgo integrada** — un conjunto deny/ask incluido (comandos destructivos, escalada de privilegios, descarga y ejecución, rutas sensibles) activado por defecto e **inmutable**: se evalúa antes de las reglas de usuario, así que un archivo de proyecto o un agente no puede anular un deny/ask incluido. Usa `builtin.enabled: false` para quitarlo o `builtin.immutable: false` para el orden histórico.
 - **Archivos de reglas jerárquicos** — `searchUp` opcional fusiona cada `.dsh/rules.yaml` desde el cwd de la sesión hasta la raíz del sistema, lo más cercano primero.
 - **Despliegue en simulación** — `enforce: false` audita lo que la política *haría* mientras deja pasar cada llamada.
 - **Recarga en caliente** — watch de Chokidar con debounce; una edición rota a nivel de archivo conserva las reglas anteriores y nunca bloquea, mientras que una sola regla inválida solo se deshabilita a sí misma. En un host WSL, o para un archivo bajo `/mnt/<unidad>`, el watch pasa a polling porque allí los eventos nativos no son fiables.
@@ -121,7 +121,7 @@ Cada acierto **y** cada paso directo se audita como evento de sesión `permissio
 | Superficie | Tipo | Notas |
 |---|---|---|
 | `tools/pre-execute` | listener | Reglas allow/deny/ask de primera coincidencia + extracción de URL candidatas de red |
-| `/rules` | command | `list` · `reload` · `decisions [n]` · `test <tool> <json>` |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
 | `permissionRules/decision` | event | Auditoría solo-log de cada acierto y paso directo |
 | `permissionRules/network` | event | Auditoría de la capa proxy para conexiones bloqueadas |
 | HTTP/CONNECT proxy | service | Proxy local integrado que gobierna el tráfico de los subprocesos de shell |
@@ -131,6 +131,11 @@ Cada acierto **y** cada paso directo se audita como evento de sesión `permissio
 /rules                        list the active rules, their source files, and any last-reload error
 /rules list                   explicit alias for the bare listing
 /rules reload                 re-read the rule-file chain for this workspace
+/rules profile [name|none]    show or select the additive policy profile for this session
+/rules grants                 list granted ask rules and active ask rules
+/rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
+/rules revoke <rule-id>       withdraw a session grant
+/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
@@ -185,7 +190,7 @@ Una **política de red de nivel de proceso** al estilo Codex: el tráfico de los
 - **`deny-all`** — el preset de sandbox de solo lectura: bloquea toda salida.
 - **`whitelist`** — el preset workspace-write: permite los objetivos listados y aplica `unlisted: ask` (o `deny`) al resto.
 - **`allow-all`** — el preset danger-full-access: permite todo.
-- **`auto`** (predeterminado) — sigue el preset de sandbox; en hosts sin el servicio de política de sandbox se resuelve en `autoFallback` (`allow-all`).
+- **`auto`** (predeterminado) — sigue el preset de sandbox; en hosts sin el servicio de política de sandbox se resuelve en `autoFallback` (`deny-all`).
 
 - **Coincidencia** — `match.network` con `domains` / `ips` / `ports` / `schemes` (globs, comodines, CIDRs, rangos de puertos; se aceptan puertos YAML numéricos). La extracción de URL candidatas en la ruta caliente `tools/pre-execute` se dispara con argumentos de herramientas web y URL incrustadas en el texto de comandos bash/pwsh; los objetivos de loopback pueden cortocircuitar reglas según la política `loopback`. Los literales IPv6 mapeados desde IPv4 se normalizan a su forma IPv4 antes de comparar, y el proxy conecta a las direcciones sobre las que se decidió, nunca a una segunda resolución DNS: una conexión cuya adjudicación no resolvió ninguna dirección falla cerrada (502) en lugar de marcar el nombre.
 - **Encadenado ascendente** — `network.upstreamProxy` (por defecto `off`) envía las conexiones que este proxy **permite** a través de un proxy ascendente: CONNECT pide al ascendente un túnel (`CONNECT host:port`) y las peticiones HTTP simples se reenvían en forma absoluta. Un objetivo bloqueado nunca llega al ascendente: sigue recibiendo el 403 estructurado de este plugin. Dos casos nunca se encadenan aunque haya un ascendente configurado: un objetivo de **loopback** (un proxy fuera de este host no puede enrutar su loopback) y cualquier decisión producida por una **regla con alcance `ips`** (el encadenado entrega el nombre de host al ascendente, así que "la conexión aterriza en una dirección que las reglas vieron" — issue #21 — dejaría de cumplirse justo donde a las reglas les importaba la dirección; esas decisiones siguen marcando directamente la dirección adjudicada), más un objetivo cuyo scheme no tiene ascendente utilizable. El nombre de host del propio ascendente es configuración del operador, no entrada del agente, y no lo adjudican estas reglas. Una URL con credenciales nunca se emite en crudo: los avisos, `/rules network` y la instantánea de la página de ajustes enmascaran la contraseña (`http://user:***@host:port`). Un ascendente inalcanzable, un timeout (10 s) o una respuesta no 2xx producen **502**; deliberadamente no hay fallback silencioso a la conexión directa, para que una mala configuración siga siendo visible.
@@ -211,7 +216,7 @@ Claves más usadas:
 | `language` | `en` | Idioma de salida de `/rules`: `en`, `zh`, `es`, `pt`, `hi` |
 
 <details>
-<summary>Tabla de configuración completa (29 claves)</summary>
+<summary>Tabla de configuración completa</summary>
 
 | Clave | Predeterminado | Significado |
 |---|---|---|
@@ -232,7 +237,7 @@ Claves más usadas:
 | `allowUnmarkedAudit` | `false` | Los hosts pre-marcador descartan la marca `ignorable`; el plugin desactiva la auditoría del registro de sesión con un aviso. Pon `true` para reactivarla |
 | `network.enabled` | `true` | Interruptor maestro del proxy, la inyección de entorno y los valores por defecto del modo de herramientas web |
 | `network.mode` | `auto` | Modo de política: `auto` sigue el preset de sandbox, o `deny-all` / `whitelist` / `allow-all` |
-| `network.autoFallback` | `allow-all` | Modo usado cuando `auto` no tiene servicio de política de sandbox |
+| `network.autoFallback` | `deny-all` | Modo usado cuando `auto` no tiene servicio de política de sandbox |
 | `network.unlisted` | `ask` | Tratamiento en modo whitelist de objetivos sin coincidencia: `ask` o `deny` |
 | `network.proxyBind` | `127.0.0.1` | Dirección de enlace del proxy local (solo loopback) |
 | `network.proxyPort` | `0` | Puerto del proxy local; `0` elige un puerto efímero libre |
@@ -244,6 +249,15 @@ Claves más usadas:
 | `network.allowHostAction` | `true` | Acción "permitir este host" por bloqueo en la página de ajustes: `false` oculta el botón Permitir y hace que el RPC `permissionRules/allowHost` rechace (el editor de reglas no se ve afectado) |
 | `builtin.enabled` | `true` | Línea base de alto riesgo integrada: `false` desactiva por completo el conjunto deny/ask incluido |
 | `builtin.path` | *(incluido)* | Archivo de línea base de reemplazo (absoluto o relativo a `process.cwd()`); validado al montar |
+| `protectPolicyFiles` | `true` | Las llamadas del agente a archivos de reglas, estado o auditoría se rechazan con un guard monotónico; el RPC de configuración no se ve afectado |
+| `projectRules` | `restrict-only` | Los archivos locales del proyecto no pueden aportar reglas allow; `trusted` restaura el comportamiento anterior |
+| `trustedProjectRoots` | *(ninguno)* | Raíces de trabajo cuyos archivos de reglas locales se consideran confiables |
+| `defaultAction` | `allow` | Acción para una llamada sin regla coincidente: `allow` / `deny` / `ask` |
+| `onMissingPolicy` | `allow` | Acción cuando no existe un archivo de reglas de usuario (la línea base enviada no cuenta) |
+| `auditLedgerPath` | *(ninguno)* | Registro JSONL append-only con decisiones y bloqueos de red |
+| `defaultProfile` | *(ninguno)* | Perfil de sesión cuando no hay una selección guardada de `/rules profile` |
+| `statePath` | `$DSH_HOME/permission-rules/state.json` | Estado duradero de perfiles y concesiones por sesión |
+| `builtin.immutable` | `true` | Evalúa la línea base enviada antes que las reglas del usuario; las allow de proyecto/agente no pueden anularla |
 
 </details>
 
@@ -301,7 +315,7 @@ No. Los nombres de herramienta llevan namespace y no se toma ningún nombre desn
 
 ## Limitaciones conocidas
 
-- **Marca de auditoría en hosts pre-marcador y hostiles.** `permissionRules/decision` se añade con `ignorable: true`; los hosts cuyo `Session.append` es anterior a la marca (las líneas `0.1.0-rc.1`–`rc.7` y `0.1.1-rc.1`–`rc.7`) la descartan en silencio, la línea `0.1.2-rc` trae la superficie alpha.5 (ninguna opción de append escribe la marca), la línea `0.1.2-alpha` rechaza los eventos de plugin al leer incluso marcados, y las líneas `0.1.3-alpha` y `0.1.5-alpha` mantienen la misma firma de append solo-superficie (verificado en los paquetes publicados `0.1.3-alpha.1`/`0.1.5-alpha.1`): el runtime precomprueba todas antes del primer append y desactiva la auditoría del registro de sesión con un aviso único. La migración entre generaciones también rechaza filas de auditoría marcadas: la puerta v1→v2 de `0.1.3-alpha` rechaza eventos v1 desconocidos, y la puerta v2→v3 de `0.1.5-alpha` rechaza todo evento no clasificado (su inventario está congelado al vocabulario v2 publicado), así que haz `strip` de las filas v1 antes de que un host 0.1.3 abra el registro y de las filas v2 antes de actualizar a un host 0.1.5. Los registros v3 nativos aceptan filas de plugin marcadas, así que solo necesitan `repair`. Pon `allowUnmarkedAudit: true` para reactivarla; repara los registros ya escritos con `scripts/repair-session-logs.mjs` (su modo `strip` elimina filas de auditoría donde la marca no ayuda).
+- **Marca de auditoría en hosts anteriores y hostiles.** En hosts anteriores a 0.3 la marca puede perderse o el tipo de evento puede rechazarse; el runtime lo precomprueba y desactiva el sumidero de sesión con un aviso único. En 0.3.x el sumidero de sesión usa la API experimental de plugin-record del host (con `auditLedgerPath` como respaldo estable independiente), y su disponibilidad depende de que el host siga exponiendo esa API. Usa `allowUnmarkedAudit: true` solo para una ruta heredada deliberada; repara logs antiguos con `scripts/repair-session-logs.mjs`.
 - **Los candidatos de ruta son heurísticos.** Solo las claves de argumento documentadas alimentan la coincidencia de rutas, y la coincidencia relativa al workspace ignora mayúsculas ASCII solo con `caseInsensitivePaths` activo.
 - **Los globs son un subconjunto conservador.** Sin expansión de llaves: escribe dos patrones, o usa el modo regex.
 - **La guarda de backtracking regex es estructural, no exhaustiva.** Prefiere el modo glob para archivos no confiables.
@@ -310,7 +324,7 @@ No. Los nombres de herramienta llevan namespace y no se toma ningún nombre desn
 
 ## Interoperabilidad con otros plugins DSH
 
-Verificado contra **DSH `0.3.0-rc.1`** (el runtime para el que se publica este README) y el conjunto de plugins de muchas estrellas encuestado el 2026-10-05.
+Compatible con la **línea DSH `0.3.0` (rc.2)** y el conjunto de plugins de muchas estrellas encuestado el 2026-10-05.
 
 Este plugin **no interfiere** con otros plugins, incluidos los de muchas estrellas ampliamente instalados:
 
@@ -319,9 +333,9 @@ Este plugin **no interfiere** con otros plugins, incluidos los de muchas estrell
 - **Sin colisión de slots.** No registra ninguna clave de slot de cliente, así que no compite por un asiento de `shadows-shipped-ui`.
 - **Sin colisión de rutas HTTP.** No registra ningún prefijo `webServer`.
 - **Sin colisión de capa patch.** El patch del bundle solo `insert`a su propia fila; nunca sobrescribe el `config` de una fila integrada.
-- **Sin mutación global.** No parchea prototipos, no reescribe `process.env` ni reemplaza el dispatcher global de fetch.
+- **Mutación global acotada.** No parchea prototipos ni reemplaza el dispatcher global de fetch, pero mientras el proxy de red está activo **sí** reescribe temporalmente las variables de proxy en `process.env` (las restaura al desmontar). Los hijos posteriores de otros plugins pueden verlas; `network.injectEnv: false` es el aislamiento.
 
-**Los listeners de eventos compartidos no interfieren por construcción.** Observa los eventos sensibles al orden `tools/post-execute`, `tools/pre-execute` con `ctx.on()`: el registro de broadcast de Cordis, donde todos los listeners se ejecutan y ninguno puede dejar en inanición a otro. **Cada listener aquí delega vía `next()`**, así que la cadena nunca se cortocircuita, y una mutación se aplica al valor que produjo `next()` en lugar de sustituir su retorno:
+**Los listeners compartidos siguen el contrato waterfall de DSH.** `tools/pre-execute` y `tools/post-execute` son waterfalls; un listener que devuelve sin llamar a `next()` puede dejar sin ejecución a los siguientes. Este plugin delega en allow/passthrough, sólo corta en deny/ask, y registra `ctx.tools.guard()` cuando el host lo ofrece, para que un deny incluido no pueda revertirse por orden. En hosts anteriores a 0.3 sin ese seam, el deny sigue siendo cooperativo; `/rules doctor` informa `guard=not-available`.
 
 - `tools/post-execute` — also used by `cc-safety-net` (1576★).
 - `tools/pre-execute` — also used by `cc-safety-net` (1576★).
@@ -354,8 +368,8 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 
 | Superficie | Estado |
 |---|---|
-| Harness | DeepSeek Harness `dsh-v0.3.0-rc.1` (adaptado el 2026-11-18, cadena de puertas completa): su configuración de plugin es el contrato de ajustes en vivo — cada campo se declara `.volatile()`, el Loader entrega a `apply` una referencia viva por campo, y una edición guardada se confirma en las referencias en ejecución SIN remontar el plugin, con valores fuera de rango rechazados por el esquema antes de escribir nada. Un host cuyo Schemastery es anterior a `volatile()` (antes de 3.18.3) sigue montando y ejecutando este plugin — los campos simplemente quedan como valores ordinarios y el formulario de configuración en vivo no está disponible — porque la marca se aplica mediante una sonda de capacidad, no por suposición. `Session.append` en esta línea aún no puede estampar la marca `ignorable` (su tercer argumento es la bolsa de intención de superficie, y el campo del sobre sobrevive solo para lecturas de registros almacenados), así que toda la línea `0.2-alpha` se precomprueba como sin marca y la auditoría del registro de sesión queda desactivada por defecto — `append` solo lee `sourceEventSeqs`/`surfaceOp` y congela el sobre, así que no tiene ruta de código que pueda estampar la marca; las líneas anteriores `0.1.7-alpha` (adaptada el 2026-11-18), `0.1.5-rc.2` (adaptada el 2026-11-18) y `0.1.3-alpha` mantienen la misma firma de append solo-superficie, y cada prelanzamiento `0.2`/`0.3` se clasifica con ellas (una versión ESTABLE `0.2.x`/`0.3.x` se deja a la sonda de append, así que una superficie de marca restaurada se adopta sin un nuevo release del plugin). Las migraciones de registro de esas líneas rechazan eventos de plugin no clasificados incluso marcados, así que haz `strip` de las filas de auditoría v1 antes de que un host `0.1.3-alpha` abra el registro y de las filas v2 antes de que lo migre un host `0.1.5-alpha` (los registros v3 nativos solo necesitan `repair`). |
-| Node | `^22.19.0 \|\| >=24.9.0` |
+| Harness | Línea DeepSeek Harness `0.3.0` (compatible con rc.2): configuración `.volatile()` en vivo, sumidero de auditoría sondeado por capacidad, auditoría de plugin records 0.3.x y un ledger JSONL independiente opcional. Los hosts anteriores a 0.3 conservan el fallback basado en marker y las advertencias de migración documentadas. |
+| Node | `^24.22.3 \|\| >=26.13.1` |
 | Plataformas | Todas (host + cliente web de ajustes) |
 | Modelo | Cualquiera (los motivos deny/ask se muestran a través de los resultados de herramientas) |
 
@@ -372,7 +386,7 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 ## Desarrollo
 
 ```sh
-pnpm install            # node ^22.19 || >=24.9
+pnpm install            # node ^24.22.3 || >=26.13.1
 pnpm run typecheck      # tsc, src + tests
 pnpm run lint           # eslint, src + tests + scripts
 pnpm test               # vitest: 24 spec files

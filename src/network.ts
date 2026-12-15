@@ -71,6 +71,8 @@ export interface NetworkDecision {
   readonly rule?: CompiledRule
   /** Source file of the matched rule, for audit attribution. */
   readonly source?: string
+  /** Runtime reason (approval rejection, remote host, ambiguous attribution) when no rule carries one. */
+  readonly reason?: string
 }
 
 /** The default decision a mode yields for a target no rule matched. */
@@ -160,7 +162,7 @@ export function isLoopbackTarget(target: NetworkTarget): boolean {
  * @returns a short text/plain message.
  */
 export function blockMessage(decision: NetworkDecision): string {
-  const reason = decision.rule?.reason ?? ''
+  const reason = decision.reason ?? decision.rule?.reason ?? ''
   if (decision.matched) {
     const rulePart = decision.ruleIndex !== undefined ? ` by rule ${decision.ruleIndex + 1}` : ''
     if (decision.action === 'ask') {

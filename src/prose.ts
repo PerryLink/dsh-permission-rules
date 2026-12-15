@@ -42,6 +42,16 @@ export interface UiProse {
   noDecisions: string
   /** Notice appended to `/rules decisions` when session-log audit is disabled on this host (ignorable marker not honored). */
   auditDisabledNotice: string
+  /** Header of the `/rules doctor` status block. */
+  doctorHeader: string
+  /** Header of the `/rules profile` status/selection output. */
+  profileHeader: string
+  /** Rejection of an invalid profile name. */
+  invalidProfile: (name: string) => string
+  /** Header of the `/rules grants` status output. */
+  grantHeader: string
+  /** Rejection of a grant operation. */
+  grantError: (detail: string) => string
   /** Rejection of a malformed decisions count. */
   invalidDecisionsCount: (arg: string) => string
   /** One audit-decision row (dry-run rows mark the actual outcome). */
@@ -86,9 +96,13 @@ export interface DescribeTokens {
   agents: string
   params: string
   paths: string
+  absolutePaths: string
+  effects: string
+  profiles: string
   absent: string
   when: string
   platform: string
+  host: string
   argv: string
   network: string
   domains: string
@@ -118,10 +132,15 @@ const EN: UiProse = {
   reloadDegraded: (active, source, disabled) => `Reloaded ${active} rule(s) from ${source}; ${disabled} rule(s) are disabled by load errors — fix the entries below and run /rules reload:`,
   dryRunNotice: 'Dry-run mode (enforce: false): deny/ask hits are audit-logged only — every call is passed through.',
   unknownArg: arg => `Unknown /rules argument "${arg}". ${EN.usage}`,
-  usage: 'Usage: /rules [list | reload | network | decisions [n] | test <tool> <json-args>]',
+  usage: 'Usage: /rules [list | reload | profile [name|none] | grants | grant <id> | revoke <id> | doctor | network | decisions [n] | test <tool> <json-args>]',
   decisionsHeader: (shown, total) => `Last ${shown} of ${total} permission decision(s) for this session:`,
   noDecisions: 'No permission decisions recorded in this session yet.',
   auditDisabledNotice: 'Session-log audit is disabled on this host: it cannot safely persist ignorable-marked audit events, which would make sessions unresumable elsewhere (set allowUnmarkedAudit: true to opt back in).',
+  doctorHeader: 'Permission-rules enforcement status:',
+  profileHeader: 'Permission-rules profile for this session:',
+  invalidProfile: name => `Invalid profile name "${name}": use 1-64 characters from [A-Za-z0-9._-], starting with a letter or digit.`,
+  grantHeader: 'Permission-rules grants for this session:',
+  grantError: detail => `Grant failed: ${detail}`,
   invalidDecisionsCount: arg => `Invalid decisions count "${arg}": give a positive integer (default 10).`,
   decisionLine: (seq, action, toolName, ruleIndex, reason, dryRun, outcome) => {
     const rule = ruleIndex === undefined ? '' : ` (rule ${ruleIndex + 1})`
@@ -166,10 +185,15 @@ const ZH: UiProse = {
   reloadDegraded: (active, source, disabled) => `已重载 ${active} 条规则，来自 ${source}；另有 ${disabled} 条因加载错误被禁用——请修正下列条目后执行 /rules reload：`,
   dryRunNotice: '干跑模式（enforce: false）：deny/ask 命中仅写入审计日志——所有调用照常透传。',
   unknownArg: arg => `未知的 /rules 参数 "${arg}"。${ZH.usage}`,
-  usage: '用法：/rules [list | reload | network | decisions [n] | test <工具名> <json-参数>]',
+  usage: '用法：/rules [list | reload | profile [name|none] | grants | grant <id> | revoke <id> | doctor | network | decisions [n] | test <工具名> <json-参数>]',
   decisionsHeader: (shown, total) => `本会话最近 ${shown}/${total} 条权限裁决：`,
   noDecisions: '本会话还没有记录任何权限裁决。',
   auditDisabledNotice: '本宿主上会话日志审计已停用：其无法安全持久化 ignorable 标记的审计事件，会令会话在其他宿主上无法恢复（设 allowUnmarkedAudit: true 可重新开启）。',
+  doctorHeader: 'permission-rules 强制执行状态：',
+  profileHeader: '本会话的 permission-rules 配置档：',
+  invalidProfile: name => `配置档名 "${name}" 无效：请使用 1-64 个 [A-Za-z0-9._-] 字符，并以字母或数字开头。`,
+  grantHeader: '本会话的 permission-rules 授权：',
+  grantError: detail => `授权失败：${detail}`,
   invalidDecisionsCount: arg => `无效的裁决条数 "${arg}"：请给正整数（默认 10）。`,
   decisionLine: (seq, action, toolName, ruleIndex, reason, dryRun, outcome) => {
     const rule = ruleIndex === undefined ? '' : `（规则 ${ruleIndex + 1}）`
@@ -214,10 +238,15 @@ const ES: UiProse = {
   reloadDegraded: (active, source, disabled) => `Recargadas ${active} regla(s) desde ${source}; ${disabled} regla(s) están deshabilitadas por errores de carga — corrige las entradas siguientes y ejecuta /rules reload:`,
   dryRunNotice: 'Modo simulación (enforce: false): los aciertos deny/ask solo se registran en auditoría — todas las llamadas pasan.',
   unknownArg: arg => `Argumento de /rules desconocido "${arg}". ${ES.usage}`,
-  usage: 'Uso: /rules [list | reload | network | decisions [n] | test <herramienta> <json-args>]',
+  usage: 'Uso: /rules [list | reload | profile [name|none] | grants | grant <id> | revoke <id> | doctor | network | decisions [n] | test <herramienta> <json-args>]',
   decisionsHeader: (shown, total) => `Últimas ${shown} de ${total} decisión(es) de permiso de esta sesión:`,
   noDecisions: 'Esta sesión aún no registra decisiones de permiso.',
   auditDisabledNotice: 'La auditoría del registro de sesión está desactivada en este host: no puede persistir de forma segura eventos de auditoría marcados como ignorable, lo que haría las sesiones irrecuperables en otros hosts (establece allowUnmarkedAudit: true para reactivarla).',
+  doctorHeader: 'Estado de aplicación de permission-rules:',
+  profileHeader: 'Perfil de permission-rules para esta sesión:',
+  invalidProfile: name => `Nombre de perfil no válido "${name}": usa 1-64 caracteres de [A-Za-z0-9._-], empezando por letra o dígito.`,
+  grantHeader: 'Concesiones de permission-rules para esta sesión:',
+  grantError: detail => `No se pudo conceder: ${detail}`,
   invalidDecisionsCount: arg => `Cantidad de decisiones inválida "${arg}": indique un entero positivo (por defecto 10).`,
   decisionLine: (seq, action, toolName, ruleIndex, reason, dryRun, outcome) => {
     const rule = ruleIndex === undefined ? '' : ` (regla ${ruleIndex + 1})`
@@ -262,10 +291,15 @@ const PT: UiProse = {
   reloadDegraded: (active, source, disabled) => `Recarregadas ${active} regra(s) de ${source}; ${disabled} regra(s) estão desativadas por erros de carregamento — corrija as entradas abaixo e execute /rules reload:`,
   dryRunNotice: 'Modo simulação (enforce: false): acertos deny/ask são apenas registrados na auditoria — todas as chamadas passam.',
   unknownArg: arg => `Argumento de /rules desconhecido "${arg}". ${PT.usage}`,
-  usage: 'Uso: /rules [list | reload | network | decisions [n] | test <ferramenta> <json-args>]',
+  usage: 'Uso: /rules [list | reload | profile [name|none] | grants | grant <id> | revoke <id> | doctor | network | decisions [n] | test <ferramenta> <json-args>]',
   decisionsHeader: (shown, total) => `Últimas ${shown} de ${total} decisão(ões) de permissão desta sessão:`,
   noDecisions: 'Esta sessão ainda não registrou decisões de permissão.',
   auditDisabledNotice: 'A auditoria do registro da sessão está desativada neste host: ele não consegue persistir com segurança eventos de auditoria marcados como ignorable, o que tornaria as sessões irrecuperáveis em outros hosts (defina allowUnmarkedAudit: true para reativar).',
+  doctorHeader: 'Estado de aplicação do permission-rules:',
+  profileHeader: 'Perfil do permission-rules para esta sessão:',
+  invalidProfile: name => `Nome de perfil inválido "${name}": use 1-64 caracteres de [A-Za-z0-9._-], começando por letra ou dígito.`,
+  grantHeader: 'Concessões de permission-rules para esta sessão:',
+  grantError: detail => `Falha ao conceder: ${detail}`,
   invalidDecisionsCount: arg => `Quantidade de decisões inválida "${arg}": informe um inteiro positivo (padrão 10).`,
   decisionLine: (seq, action, toolName, ruleIndex, reason, dryRun, outcome) => {
     const rule = ruleIndex === undefined ? '' : ` (regra ${ruleIndex + 1})`
@@ -310,10 +344,15 @@ const HI: UiProse = {
   reloadDegraded: (active, source, disabled) => `${source} से ${active} नियम पुनः लोड हुए; ${disabled} नियम लोड त्रुटियों से अक्षम हैं — नीचे दी प्रविष्टियाँ ठीक करें और /rules reload चलाएँ:`,
   dryRunNotice: 'ड्राई-रन मोड (enforce: false): deny/ask हिट केवल ऑडिट में दर्ज होते हैं — हर कॉल पास हो जाती है।',
   unknownArg: arg => `अज्ञात /rules तर्क "${arg}"। ${HI.usage}`,
-  usage: 'उपयोग: /rules [list | reload | network | decisions [n] | test <टूल> <json-args>]',
+  usage: 'उपयोग: /rules [list | reload | profile [name|none] | grants | grant <id> | revoke <id> | doctor | network | decisions [n] | test <टूल> <json-args>]',
   decisionsHeader: (shown, total) => `इस सत्र के अंतिम ${shown}/${total} अनुमति निर्णय:`,
   noDecisions: 'इस सत्र में अभी कोई अनुमति निर्णय दर्ज नहीं है।',
   auditDisabledNotice: 'इस होस्ट पर सत्र-लॉग ऑडिट अक्षम है: यह ignorable-चिह्नित ऑडिट इवेंट को सुरक्षित रूप से सहेज नहीं सकता, जिससे सत्र अन्य होस्ट पर अप्राप्य हो जाते (पुनः चालू करने के लिए allowUnmarkedAudit: true सेट करें)।',
+  doctorHeader: 'permission-rules प्रवर्तन स्थिति:',
+  profileHeader: 'इस सत्र के लिए permission-rules प्रोफ़ाइल:',
+  invalidProfile: name => `अमान्य प्रोफ़ाइल नाम "${name}": [A-Za-z0-9._-] से 1-64 वर्ण उपयोग करें, जो अक्षर या अंक से शुरू हो।`,
+  grantHeader: 'इस सत्र के permission-rules अनुदान:',
+  grantError: detail => `अनुदान विफल: ${detail}`,
   invalidDecisionsCount: arg => `अमान्य निर्णय-संख्या "${arg}": एक धनात्मक पूर्णांक दें (डिफ़ॉल्ट 10)।`,
   decisionLine: (seq, action, toolName, ruleIndex, reason, dryRun, outcome) => {
     const rule = ruleIndex === undefined ? '' : ` (नियम ${ruleIndex + 1})`
@@ -351,9 +390,9 @@ export const UI_PROSE: Readonly<Record<UiLanguage, UiProse>> = { en: EN, zh: ZH,
 
 /** `describeRule` match-dimension tokens by language. */
 export const DESCRIBE_TOKENS: Readonly<Record<UiLanguage, DescribeTokens>> = {
-  en: { allTools: 'all tools', tools: 'tools', agents: 'agents', params: 'params', paths: 'paths', absent: 'absent', when: 'when', platform: 'platform', argv: 'argv', network: 'network', domains: 'domains', ips: 'ips', ports: 'ports', schemes: 'schemes', disabled: 'disabled', tags: 'tags', src: 'src' },
-  zh: { allTools: '全部工具', tools: '工具', agents: '代理', params: '参数', paths: '路径', absent: '缺省键', when: '条件', platform: '平台', argv: '命令', network: '网络', domains: '域名', ips: 'IP', ports: '端口', schemes: '协议', disabled: '已禁用', tags: '标签', src: '来源' },
-  es: { allTools: 'todas las herramientas', tools: 'herramientas', agents: 'agentes', params: 'parámetros', paths: 'rutas', absent: 'ausentes', when: 'cuándo', platform: 'plataforma', argv: 'comando', network: 'red', domains: 'dominios', ips: 'IP', ports: 'puertos', schemes: 'esquemas', disabled: 'deshabilitada', tags: 'etiquetas', src: 'origen' },
-  pt: { allTools: 'todas as ferramentas', tools: 'ferramentas', agents: 'agentes', params: 'parâmetros', paths: 'caminhos', absent: 'ausentes', when: 'quando', platform: 'plataforma', argv: 'comando', network: 'rede', domains: 'domínios', ips: 'IP', ports: 'portas', schemes: 'esquemas', disabled: 'desativada', tags: 'etiquetas', src: 'origem' },
-  hi: { allTools: 'सभी टूल', tools: 'टूल', agents: 'एजेंट', params: 'पैरामीटर', paths: 'पथ', absent: 'अनुपस्थित', when: 'शर्त', platform: 'प्लेटफ़ॉर्म', argv: 'कमांड', network: 'नेटवर्क', domains: 'डोमेन', ips: 'IP', ports: 'पोर्ट', schemes: 'स्कीम', disabled: 'अक्षम', tags: 'टैग', src: 'स्रोत' },
+  en: { allTools: 'all tools', tools: 'tools', agents: 'agents', params: 'params', paths: 'paths', absolutePaths: 'absolute paths', effects: 'effects', profiles: 'profiles', absent: 'absent', when: 'when', platform: 'platform', host: 'host', argv: 'argv', network: 'network', domains: 'domains', ips: 'ips', ports: 'ports', schemes: 'schemes', disabled: 'disabled', tags: 'tags', src: 'src' },
+  zh: { allTools: '全部工具', tools: '工具', agents: '代理', params: '参数', paths: '路径', absolutePaths: '绝对路径', effects: '效果', profiles: '配置档', absent: '缺省键', when: '条件', platform: '平台', host: '主机', argv: '命令', network: '网络', domains: '域名', ips: 'IP', ports: '端口', schemes: '协议', disabled: '已禁用', tags: '标签', src: '来源' },
+  es: { allTools: 'todas las herramientas', tools: 'herramientas', agents: 'agentes', params: 'parámetros', paths: 'rutas', absolutePaths: 'rutas absolutas', effects: 'efectos', profiles: 'perfiles', absent: 'ausentes', when: 'cuándo', platform: 'plataforma', host: 'host', argv: 'comando', network: 'red', domains: 'dominios', ips: 'IP', ports: 'puertos', schemes: 'esquemas', disabled: 'deshabilitada', tags: 'etiquetas', src: 'origen' },
+  pt: { allTools: 'todas as ferramentas', tools: 'ferramentas', agents: 'agentes', params: 'parâmetros', paths: 'caminhos', absolutePaths: 'caminhos absolutos', effects: 'efeitos', profiles: 'perfis', absent: 'ausentes', when: 'quando', platform: 'plataforma', host: 'host', argv: 'comando', network: 'rede', domains: 'domínios', ips: 'IP', ports: 'portas', schemes: 'esquemas', disabled: 'desativada', tags: 'etiquetas', src: 'origem' },
+  hi: { allTools: 'सभी टूल', tools: 'टूल', agents: 'एजेंट', params: 'पैरामीटर', paths: 'पथ', absolutePaths: 'निरपेक्ष पथ', effects: 'प्रभाव', profiles: 'प्रोफ़ाइल', absent: 'अनुपस्थित', when: 'शर्त', platform: 'प्लेटफ़ॉर्म', host: 'होस्ट', argv: 'कमांड', network: 'नेटवर्क', domains: 'डोमेन', ips: 'IP', ports: 'पोर्ट', schemes: 'स्कीम', disabled: 'अक्षम', tags: 'टैग', src: 'स्रोत' },
 }

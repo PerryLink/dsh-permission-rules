@@ -81,6 +81,12 @@ declare module '@deepseek-ai/dsh-session/types' {
       reason?: string
       cwd: string
       dryRun?: true
+      /** Effective-policy fingerprint (`sha256` prefix omitted, 16 hex) for fleet reproducibility. */
+      policyHash?: string
+      /** Active session policy profile, when one was selected. */
+      profile?: string
+      /** True when a user-issued session grant satisfied this rule's ask. */
+      granted?: true
     }
     /**
      * One process-level network block (proxy layer), appended when the
@@ -145,6 +151,12 @@ export interface AuditDecision {
   cwd: string
   /** `true` on dry-run records (`enforce: false`) — matched but never enforced. */
   dryRun?: true
+  /** Effective-policy fingerprint for fleet reproducibility. */
+  policyHash?: string
+  /** Active session policy profile, when one was selected. */
+  profile?: string
+  /** True when a user-issued session grant satisfied this rule's ask. */
+  granted?: true
 }
 
 /** The payload of one `permissionRules/network` audit record. */

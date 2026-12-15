@@ -145,6 +145,17 @@ rules:
     reason: "This path holds credentials, keys, or secrets — confirm before accessing"
     tags: [builtin, sensitive-path]
 
+  # Absolute host paths outside the workspace. The workspace-relative rule
+  # above cannot see these: paths are dropped when they leave the workspace.
+  # This one matches the resolved absolute spelling (and, for local calls,
+  # its symlink-resolved twin), so read / write / MCP tools cannot reach the
+  # usual credential stores without confirmation.
+  - match:
+      absolutePaths: ["**/.ssh/**", "**/.env", "**/.aws/**", "**/.gnupg/**", "**/.kube/**", "**/*.pem", "**/*.key", "**/credentials", "**/kubeconfig", "**/id_rsa*", "**/id_ed25519*", "/etc/shadow", "/etc/sudoers", "/root/.ssh/**"]
+    action: ask
+    reason: "This absolute path holds credentials, keys, or secrets — confirm before accessing"
+    tags: [builtin, sensitive-path, absolute-path]
+
   # Sensitive system/absolute paths referenced in shell commands.
   - match:
       tools: [bash, pwsh]

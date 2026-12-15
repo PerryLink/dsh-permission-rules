@@ -9,19 +9,30 @@
     "rules": {
       "description": "The ordered rule list; omitted or empty means an empty rule set (everything passes through).",
       "type": "array",
-      "items": { "$ref": "#/$defs/rule" }
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
     }
   },
   "$defs": {
     "rule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["action", "reason"],
+      "required": [
+        "action",
+        "reason"
+      ],
       "properties": {
-        "match": { "$ref": "#/$defs/match" },
+        "match": {
+          "$ref": "#/$defs/match"
+        },
         "action": {
           "description": "What the rule does to a matching tool call.",
-          "enum": ["allow", "deny", "ask"]
+          "enum": [
+            "allow",
+            "deny",
+            "ask"
+          ]
         },
         "reason": {
           "description": "Non-empty explanation; deny/ask reasons become model-visible tool results or approval reasons.",
@@ -47,7 +58,10 @@
         "tags": {
           "description": "Free-form labels shown by /rules.",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -59,22 +73,32 @@
         "tools": {
           "description": "Tool-name globs (always glob semantics, regardless of patternMode).",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "agents": {
           "description": "Agent-identity selector globs (main, subagent, preset:<name>); any selector matching any candidate satisfies the dimension. Unknown identity never matches.",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "params": {
           "description": "Param key to pattern(s). EVERY key must be present and match; a !-prefixed pattern negates. Scalars are stringified; arrays and nested objects contribute their scalar leaves.",
           "type": "object",
           "additionalProperties": {
             "oneOf": [
-              { "$ref": "#/$defs/pattern" },
+              {
+                "$ref": "#/$defs/pattern"
+              },
               {
                 "type": "array",
-                "items": { "$ref": "#/$defs/pattern" },
+                "items": {
+                  "$ref": "#/$defs/pattern"
+                },
                 "minItems": 1
               }
             ]
@@ -83,12 +107,18 @@
         "paths": {
           "description": "Workspace-relative path patterns; ANY candidate path matching ANY pattern satisfies the dimension. Candidates come from documented argument keys at any nesting depth.",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "absent": {
           "description": "Argument keys that must be ABSENT; every listed key must be missing.",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "when": {
           "description": "Host conditions: every listed env var must be present and match; any listed platform matches.",
@@ -99,10 +129,14 @@
               "type": "object",
               "additionalProperties": {
                 "oneOf": [
-                  { "$ref": "#/$defs/pattern" },
+                  {
+                    "$ref": "#/$defs/pattern"
+                  },
                   {
                     "type": "array",
-                    "items": { "$ref": "#/$defs/pattern" },
+                    "items": {
+                      "$ref": "#/$defs/pattern"
+                    },
                     "minItems": 1
                   }
                 ]
@@ -111,7 +145,24 @@
             "platform": {
               "type": "array",
               "items": {
-                "enum": ["aix", "android", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"]
+                "enum": [
+                  "aix",
+                  "android",
+                  "darwin",
+                  "freebsd",
+                  "linux",
+                  "openbsd",
+                  "sunos",
+                  "win32"
+                ]
+              }
+            },
+            "host": {
+              "description": "Execution-host selector globs; local is the local host and remote targets use the execution-host id. ANY match satisfies the dimension.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
               }
             }
           }
@@ -124,24 +175,34 @@
             "command": {
               "description": "Command-word globs; ANY simple-command word matching ANY pattern satisfies the field.",
               "type": "array",
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             },
             "args": {
               "description": "Argument-token patterns; EVERY pattern must match at least one token; a !-prefixed pattern negates.",
               "type": "array",
-              "items": { "$ref": "#/$defs/pattern" },
+              "items": {
+                "$ref": "#/$defs/pattern"
+              },
               "minItems": 1
             },
             "anyArg": {
               "description": "Argument-token patterns; ANY token matching ANY pattern satisfies the field; a !-prefixed pattern negates.",
               "type": "array",
-              "items": { "$ref": "#/$defs/pattern" },
+              "items": {
+                "$ref": "#/$defs/pattern"
+              },
               "minItems": 1
             },
             "pipeline": {
               "description": "Pipeline-signature globs matched against the command words joined by `|` (e.g. curl|sh); ANY pattern matching satisfies the field.",
               "type": "array",
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },
@@ -153,37 +214,86 @@
             "domains": {
               "description": "Domain patterns; ANY matching the target host satisfies the dimension.",
               "type": "array",
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             },
             "ips": {
               "description": "IP literals, globs, or IPv4 CIDRs; an IPv4-mapped IPv6 literal (::ffff:169.254.169.254, ::ffff:a9fe:a9fe) is unmapped to its dotted IPv4 form before matching, and a mapped pattern also covers the plain IPv4 spelling; ANY matching the target address satisfies the dimension.",
               "type": "array",
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             },
             "ports": {
               "description": "\"*\", one port, or an inclusive low-high range; ANY matching the effective port satisfies the dimension.",
               "type": "array",
               "items": {
                 "oneOf": [
-                  { "type": "string", "minLength": 1 },
-                  { "type": "integer", "minimum": 0, "maximum": 65535 }
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  }
                 ]
               }
             },
             "schemes": {
               "description": "Target scheme must be one of these.",
               "type": "array",
-              "items": { "enum": ["http", "https"] }
+              "items": {
+                "enum": [
+                  "http",
+                  "https"
+                ]
+              }
             }
+          }
+        },
+        "absolutePaths": {
+          "description": "Absolute host-path patterns; any resolved path candidate matching any pattern satisfies the dimension. Unlike paths, candidates outside the workspace are kept. Applies to file-like tools and shell command tokens.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "effects": {
+          "description": "Semantic effect labels a tool call must have (ANY match). Built-ins include fs.read, fs.write, fs.delete, exec.shell, web.fetch, net.egress, code.execute and mcp.tool; a tool with no descriptor has unknown.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "profiles": {
+          "description": "Policy-profile names/globs this rule belongs to. A rule with this dimension matches only while the session profile is one of these names; rules without it always apply.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
     },
     "pattern": {
       "oneOf": [
-        { "type": "string", "minLength": 1 },
-        { "type": "number" },
-        { "type": "boolean" }
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
       ]
     }
   }

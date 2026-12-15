@@ -15,7 +15,7 @@
  * @module dsh-permission-rules/config
  */
 
-import { isAbsolute } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import type { PatternMode } from './rules.ts'
 import type { NetworkMode, UnlistedAction } from './network.ts'
@@ -29,6 +29,15 @@ export type BadFilePolicy = 'fail' | 'ignore-with-warning'
 /** Which decisions are audit-logged: every call, or only rule hits. */
 export type AuditGranularity = 'all' | 'hits'
 
+/** Whether project-local rule files may contribute allow rules. */
+export type ProjectRulesMode = 'trusted' | 'restrict-only'
+
+/** Action for a tool call no rule matched. */
+export type DefaultAction = 'allow' | 'deny' | 'ask'
+
+/** Action taken when no user-authored rule file exists for the workspace. */
+export type MissingPolicyAction = 'allow' | 'deny' | 'ask'
+
 /** Loopback-target handling at the proxy layer. */
 export type LoopbackPolicy = 'allow' | 'policy'
 
@@ -39,6 +48,14 @@ export type NoProxyPolicy = 'clear' | 'preserve'
 export interface BuiltinConfig {
   /** Master switch: `false` disables the shipped high-risk baseline entirely. */
   enabled?: boolean
+  /**
+   * Whether the baseline is a hard floor: when true (the default), its
+   * rules are evaluated BEFORE every user rule, so a project file cannot
+   * override a shipped deny/ask. Set `false` to restore the historical
+   * "user rules override the baseline" order. This is deployment config,
+   * never project data.
+   */
+  immutable?: boolean
   /** Absolute (or process.cwd()-relative) path to a replacement baseline; unset uses the shipped file. */
   path?: string
 }
@@ -49,8 +66,8 @@ export interface BuiltinConfig {
  * official sandbox preset onto the three network modes (read-only →
  * deny-all, workspace-write → whitelist, danger-full-access → allow-all);
  * on hosts without the sandbox-policy service `auto` resolves to
- * `autoFallback` (`allow-all` by default, so pre-network hosts keep their
- * permissive behavior until configured).
+ * `autoFallback` (`deny-all` by default: a policy that cannot determine the
+ * sandbox mode fails closed instead of silently allowing every target).
  */
 export interface NetworkConfig {
   /** Master switch: `false` disables the proxy, the env injection, and the web-tool mode defaults. */
@@ -165,6 +182,61 @@ export interface Config {
   network?: NetworkConfig | undefined
   /** Built-in high-risk baseline (all optional; defaults inside). */
   builtin?: BuiltinConfig | undefined
+  /**
+   * Whether agent tool calls may modify the policy's own files. Defaults to
+   * `true`: every known rule source, the configured fallback, an absolute
+   * rulesFile, and the shipped baseline are protected by a monotonic guard.
+   * The user-facing settings RPC is not a tool call and is unaffected.
+   * Set `false` only when an external editor channel owns the files.
+   */
+  protectPolicyFiles?: boolean
+  /**
+   * Whether project-local rule files are trusted to contribute `allow`
+   * rules. `restrict-only` (the default) keeps a cloned repository from
+   * widening its own permissions; project rules can still add deny and ask.
+   * `trusted` restores the old full project-rule behavior for every
+   * workspace. Use {@link trustedProjectRoots} for a narrower opt-in.
+   */
+  projectRules?: ProjectRulesMode
+  /**
+   * Absolute (or process.cwd-relative) workspace roots whose project rule
+   * files are trusted. A rule file inside one of these roots keeps its allow
+   * rules even when the global `projectRules` mode is `restrict-only`.
+   */
+  trustedProjectRoots?: string[]
+  /**
+   * Action for a call that reaches the end of every applicable rule file
+   * without a hit. `allow` (the default) preserves the historical
+   * passthrough behavior; `deny` turns the rule list into an allowlist;
+   * `ask` routes unmatched calls to the approval seam.
+   */
+  defaultAction?: DefaultAction
+  /**
+   * Action when no user-authored rule file exists for the workspace (the
+   * shipped baseline is not a user policy and does not satisfy this check).
+   * `allow` (the default) keeps baseline-only operation; `deny`/`ask` turn
+   * a missing project policy into a fail-closed condition.
+   */
+  onMissingPolicy?: MissingPolicyAction
+  /**
+   * Optional append-only JSONL audit ledger path. When set, every session
+   * audit row (and the matching network blocks) is mirrored here, including
+   * on hosts where the session log cannot safely carry ignorable events.
+   * Write it outside the workspace and with deployment-appropriate file
+   * permissions.
+   */
+  auditLedgerPath?: string | undefined
+  /**
+   * Profile selected when a session has no explicit `/rules profile`
+   * choice. Defaults to no profile (base rules only).
+   */
+  defaultProfile?: string | undefined
+  /**
+   * Optional state file for durable per-session policy profiles. Defaults
+   * to `$DSH_HOME/permission-rules/state.json` (or `~/.dsh/...`). Keep it
+   * outside agent workspaces.
+   */
+  statePath?: string | undefined
 }
 
 /** Network config after {@link resolveConfig}: every optional field has its explicit default. */
@@ -186,6 +258,8 @@ export interface ResolvedNetworkConfig {
 /** Builtin baseline after {@link resolveConfig}: the switch plus the resolved absolute path. */
 export interface ResolvedBuiltinConfig {
   readonly enabled: boolean
+  /** Whether the baseline is a hard floor evaluated before user rules. */
+  readonly immutable: boolean
   /** Absolute path of the baseline file (shipped or the resolved `builtin.path`). */
   readonly path: string
 }
@@ -209,6 +283,14 @@ export interface ResolvedConfig {
   readonly allowUnmarkedAudit: boolean
   readonly network: ResolvedNetworkConfig
   readonly builtin: ResolvedBuiltinConfig
+  readonly protectPolicyFiles: boolean
+  readonly projectRules: ProjectRulesMode
+  readonly trustedProjectRoots: readonly string[]
+  readonly defaultAction: DefaultAction
+  readonly onMissingPolicy: MissingPolicyAction
+  readonly auditLedgerPath: string | undefined
+  readonly defaultProfile: string | undefined
+  readonly statePath: string | undefined
 }
 
 /**
@@ -265,7 +347,7 @@ export const Config = z.object({
   network: live(z.object({
     enabled: z.boolean().default(true),
     mode: z.union(['auto', ...NETWORK_MODES] as const).default('auto'),
-    autoFallback: z.union(NETWORK_MODES as [NetworkMode, ...NetworkMode[]]).default('allow-all'),
+    autoFallback: z.union(NETWORK_MODES as [NetworkMode, ...NetworkMode[]]).default('deny-all'),
     unlisted: z.union(['ask', 'deny'] as const).default('ask'),
     proxyBind: z.string().default('127.0.0.1'),
     proxyPort: z.number().step(1).min(0).max(65535).default(0),
@@ -278,8 +360,17 @@ export const Config = z.object({
   })),
   builtin: live(z.object({
     enabled: z.boolean().default(true),
+    immutable: z.boolean().default(true),
     path: z.string(),
   })),
+  protectPolicyFiles: live(z.boolean().default(true)),
+  projectRules: live(z.union(['trusted', 'restrict-only'] as const).default('restrict-only')),
+  trustedProjectRoots: live(z.array(z.string()).default([])),
+  defaultAction: live(z.union(['allow', 'deny', 'ask'] as const).default('allow')),
+  onMissingPolicy: live(z.union(['allow', 'deny', 'ask'] as const).default('allow')),
+  auditLedgerPath: live(z.string()),
+  defaultProfile: live(z.string()),
+  statePath: live(z.string()),
 })
 
 /** The Loader-delivered config: every field is a live reference to its current value. */
@@ -327,6 +418,14 @@ export function plainConfig(config: ConfigInput): Config {
     allowUnmarkedAudit: config.allowUnmarkedAudit.get(),
     network: config.network.get(),
     builtin: config.builtin.get(),
+    protectPolicyFiles: config.protectPolicyFiles.get(),
+    projectRules: config.projectRules.get(),
+    trustedProjectRoots: Array.from(config.trustedProjectRoots.get() as ArrayLike<string>),
+    defaultAction: config.defaultAction.get(),
+    onMissingPolicy: config.onMissingPolicy.get(),
+    auditLedgerPath: config.auditLedgerPath.get(),
+    defaultProfile: config.defaultProfile.get(),
+    statePath: config.statePath.get(),
   }
 }
 
@@ -378,6 +477,34 @@ export function resolveConfig(input: ConfigInput = {}): ResolvedConfig {
   assertBoolean('allowUnmarkedAudit', config.allowUnmarkedAudit ?? false)
   const network = resolveNetworkConfig(config.network)
   const builtin = resolveBuiltinConfig(config.builtin)
+  assertBoolean('protectPolicyFiles', config.protectPolicyFiles ?? true)
+  const projectRules = config.projectRules ?? 'restrict-only'
+  assertEnum('projectRules', projectRules, ['trusted', 'restrict-only'])
+  const trustedRootValues = config.trustedProjectRoots === undefined
+    ? []
+    : Array.from(config.trustedProjectRoots as ArrayLike<string>)
+  const trustedProjectRoots = trustedRootValues.map((root, index) => {
+    if (typeof root !== 'string' || root.trim().length === 0) {
+      throw new TypeError(`trustedProjectRoots[${index}] must be a non-empty string, got ${JSON.stringify(root)}`)
+    }
+    return resolve(root.trim())
+  })
+  const defaultAction = config.defaultAction ?? 'allow'
+  assertEnum('defaultAction', defaultAction, ['allow', 'deny', 'ask'])
+  const onMissingPolicy = config.onMissingPolicy ?? 'allow'
+  assertEnum('onMissingPolicy', onMissingPolicy, ['allow', 'deny', 'ask'])
+  if (config.auditLedgerPath !== undefined && config.auditLedgerPath.trim().length === 0) {
+    throw new TypeError('auditLedgerPath must be a non-empty path when set')
+  }
+  const auditLedgerPath = config.auditLedgerPath === undefined ? undefined : resolve(config.auditLedgerPath.trim())
+  const defaultProfile = config.defaultProfile?.trim()
+  if (defaultProfile !== undefined && defaultProfile.length === 0) {
+    throw new TypeError('defaultProfile must be a non-empty profile name when set')
+  }
+  if (config.statePath !== undefined && config.statePath.trim().length === 0) {
+    throw new TypeError('statePath must be a non-empty path when set')
+  }
+  const statePath = config.statePath === undefined ? undefined : resolve(config.statePath.trim())
   return {
     rulesFile,
     fallbackPath: config.fallbackPath,
@@ -396,21 +523,30 @@ export function resolveConfig(input: ConfigInput = {}): ResolvedConfig {
     allowUnmarkedAudit: config.allowUnmarkedAudit ?? false,
     network,
     builtin,
+    protectPolicyFiles: config.protectPolicyFiles ?? true,
+    projectRules,
+    trustedProjectRoots,
+    defaultAction,
+    onMissingPolicy,
+    auditLedgerPath,
+    defaultProfile,
+    statePath,
   }
 }
 
 /** Validate and default the optional `builtin` block; bad values fail the mount loudly. */
 function resolveBuiltinConfig(raw: BuiltinConfig | undefined): ResolvedBuiltinConfig {
   assertBoolean('builtin.enabled', raw?.enabled ?? true)
+  assertBoolean('builtin.immutable', raw?.immutable ?? true)
   const path = resolveBuiltinRulesPath(raw?.path)
-  return { enabled: raw?.enabled ?? true, path }
+  return { enabled: raw?.enabled ?? true, immutable: raw?.immutable ?? true, path }
 }
 
 /** Validate and default the optional `network` block; bad values fail the mount loudly. */
 function resolveNetworkConfig(raw: NetworkConfig | undefined): ResolvedNetworkConfig {
   const mode = raw?.mode ?? 'auto'
   if (mode !== 'auto') assertEnum('network.mode', mode, NETWORK_MODES)
-  const autoFallback = raw?.autoFallback ?? 'allow-all'
+  const autoFallback = raw?.autoFallback ?? 'deny-all'
   assertEnum('network.autoFallback', autoFallback, NETWORK_MODES)
   const unlisted = raw?.unlisted ?? 'ask'
   assertEnum('network.unlisted', unlisted, ['ask', 'deny'])

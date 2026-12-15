@@ -6,13 +6,13 @@
 
 # dsh-permission-rules
 
-Current version `0.8.17`.
+Current version `0.9.0`.
 
 **Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.**
 
 A Claude Code-style declarative permission middleware for DeepSeek Harness: rules decide what is known, a reviewer model decides what is not; it also ships a Codex-style process-level network policy and a local proxy that govern shell-subprocess egress.
 
-Last verified on DeepSeek Harness `dsh-v0.3.0-rc.1` (2026-12-12).
+Compatibility target: DeepSeek Harness `dsh-v0.3.0-rc.2` (the hero screenshot below was captured on rc.1).
 
 [Install](#three-step-setup) · [Configuration](#configuration) · [FAQ](#faq) · [简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
 
@@ -20,7 +20,7 @@ Last verified on DeepSeek Harness `dsh-v0.3.0-rc.1` (2026-12-12).
 [![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.2%20%3C0.4.0-4B67B4?style=flat-square&labelColor=2B3245)](#compatibility)
 [![npm](https://img.shields.io/npm/v/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
 [![CI](https://img.shields.io/github/actions/workflow/status/PerryLink/dsh-permission-rules/ci.yml?branch=main&label=CI&style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/actions/workflows/ci.yml)
-[![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24.9-339933?style=flat-square&labelColor=2B3245)](#compatibility)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-339933?style=flat-square&labelColor=2B3245)](#compatibility)
 
 [![Stars](https://img.shields.io/github/stars/PerryLink/dsh-permission-rules?style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/stargazers)
 [![npm downloads](https://img.shields.io/npm/dm/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
@@ -99,16 +99,19 @@ Every PerryLink plugin is listed in the built-in DSH Desktop market: **Market �
 
 ## Core capabilities
 
-`dsh-permission-rules` puts ordered rules in front of every tool call on `tools/pre-execute` — deterministic, instant, auditable:
+`dsh-permission-rules` puts ordered rules in front of every tool call on `tools/pre-execute` plus a monotonic denial guard after it — deterministic, instant, auditable:
 
 - **`deny`** blocks the call; the rule's `reason` becomes the model-visible error.
-- **`ask`** rides the official approval seam (mount `dsh-auto-review` for a second-model answerer, or a human answers; with neither, the harness fails closed).
-- **`allow`** (and no-match) strictly delegates via `next()` — downstream listeners are never short-circuited.
+- **`ask`** rides the official approval seam (an external `dsh-auto-review` answerer or a human decides; with neither, the harness fails closed). The native `auto` permission preset is a pre-execute reviewer, not an approval answerer.
+- **`allow`** (and no-match) strictly delegates via `next()` — downstream listeners are never short-circuited. Set `defaultAction: deny` or `ask` for an allowlist posture.
 
-Every hit **and** every passthrough is audit-logged as a `permissionRules/decision` session event (log-only — nothing extra is injected into the model context). Hit rows carry a stable `ruleId` (an explicit `id` or an `auto:<16 hex>` content fingerprint; `ruleIndex` is retained); passthrough rows carry `passthroughReason` (`no-match` / `rules-not-loaded` / `out-of-scope`), so a cross-session, cross-host ledger can aggregate per-rule decisions and tell routine traffic from a degraded policy.
+Every hit **and** every passthrough is audit-logged (log-only — nothing extra is injected into the model context) through the session sink plus an optional append-only JSONL ledger (`auditLedgerPath`). Rows carry `policyHash`, the active `profile`, a stable `ruleId` (an explicit `id` or an `auto:<16 hex>` content fingerprint; `ruleIndex` is retained), and `passthroughReason` (`no-match` / `rules-not-loaded` / `out-of-scope`).
 
-- **Rich matching** — tool-name globs (including `mcp__*`), agent-identity selectors (`main` / `subagent` / `preset:*`), argument key/value globs **or** regexes (with `!pattern` negation and an `absent` key dimension), workspace-relative path globs at **any nesting depth**, `when` host conditions (env vars, platform), and **shell command decomposition** (`argv`: command word, argument tokens, pipeline signature) for token-precise command matching.
-- **Built-in high-risk baseline** — a shipped deny/ask ruleset (destructive commands, privilege escalation, download-and-execute, sensitive paths) enabled by default and appended after user rules so a nearer user rule can override it; toggle with `builtin.enabled`.
+**Deny is monotonic when the host provides `ctx.tools.guard()`.** The plugin registers a guard after the editable pre-execute waterfall, so an earlier plugin that claims a call cannot bypass a deny. Ask still rides the waterfall — by design it has no monotonic form. A hard policy floor is provided by the shipped baseline, an untouched `builtin.immutable` first layer, plus policy-file self-protection.
+
+- **Rich matching** — tool-name globs (including `mcp__*`), agent-identity selectors (`main` / `subagent` / `preset:*`), argument key/value globs **or** regexes (with `!pattern` negation and an `absent` key dimension), workspace-relative and **absolute host paths** at any nesting depth, semantic tool **effects** (`fs.write`, `exec.shell`, `net.egress`, `mcp.tool`, `unknown`, …), additive session **profiles**, `when` host conditions (env vars, platform, execution host), and **shell command decomposition** (`argv`: command word, argument tokens, pipeline signature) for token-precise command matching.
+- **Built-in high-risk baseline** — a shipped deny/ask ruleset enabled by default and **immutable**: it is evaluated before user rules, so a project file or an agent cannot override a shipped deny/ask. Set `builtin.enabled: false` to remove it or `builtin.immutable: false` for the historical order.
+- **Policy authority** — project-local `allow` rules are ignored by default (`projectRules: restrict-only`); list trusted workspaces in `trustedProjectRoots` or set `projectRules: trusted`. Tool calls targeting known rule files, the state file, or the audit ledger are refused by a monotonic guard. `protectPolicyFiles: false` is the explicit opt-out.
 - **Hierarchical rule files** — optional `searchUp` merges every `.dsh/rules.yaml` from the session cwd to the filesystem root, nearest first.
 - **Dry-run rollout** — `enforce: false` audits what the policy *would* do while passing every call through.
 - **Hot reload** — Chokidar watch with debounce; a file-level broken edit keeps the previous rules and never crashes, while a single bad rule only disables itself. On a WSL host, or for a rule file under `/mnt/<drive>`, the watch switches to polling because native change events are unreliable there.
@@ -119,8 +122,8 @@ Every hit **and** every passthrough is audit-logged as a `permissionRules/decisi
 | Surface | Kind | Notes |
 |---|---|---|
 | `tools/pre-execute` | listener | First-match allow/deny/ask rules + network URL-candidate extraction |
-| `/rules` | command | `list` · `reload` · `decisions [n]` · `test <tool> <json>` |
-| `permissionRules/decision` | event | Log-only audit for every hit and passthrough |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
+| session audit row | event | Log-only audit; `plugin:dsh-permission-rules/decision` on 0.3.x, `permissionRules/decision` on older marker-aware hosts |
 | `permissionRules/network` | event | Proxy-layer audit for blocked connections |
 | HTTP/CONNECT proxy | service | Built-in local proxy governing shell subprocess traffic |
 | settings page | client | Network-mode editor, rule editor, block counters, recent interceptions with a per-block allow action |
@@ -129,11 +132,16 @@ Every hit **and** every passthrough is audit-logged as a `permissionRules/decisi
 /rules                        list the active rules, their source files, and any last-reload error
 /rules list                   explicit alias for the bare listing
 /rules reload                 re-read the rule-file chain for this workspace
+/rules profile [name|none]    show or select the additive policy profile for this session
+/rules grants                 list granted ask rules and the active ask rules you can grant
+/rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
+/rules revoke <rule-id>       withdraw a session grant
+/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
 
-`/rules test` also accepts leading flags: `--cwd <dir>`, `--env KEY=VALUE` (repeatable), `--agent <selector>` (repeatable), and `--platform <name>`. In multi-file chains (e.g. `searchUp`), every listed rule line is attributed to its own source file.
+`/rules test` also accepts leading flags: `--cwd <dir>`, `--env KEY=VALUE` (repeatable), `--agent <selector>` (repeatable), `--profile <name>`, `--platform <name>`, and `--host <id>`. In multi-file chains (e.g. `searchUp`), every listed rule line is attributed to its own source file.
 
 ### Examples
 
@@ -187,11 +195,11 @@ A Codex-style **process-level network policy**: shell subprocess traffic flows t
 - **`deny-all`** — the read-only sandbox preset: block all outbound.
 - **`whitelist`** — the workspace-write preset: allow listed targets, `unlisted: ask` (or `deny`) for the rest.
 - **`allow-all`** — the danger-full-access preset: allow everything.
-- **`auto`** (default) — follows the sandbox preset; on hosts without the sandbox-policy service it resolves to `autoFallback` (`allow-all`).
+- **`auto`** (default) — follows the sandbox preset: `read-only` → deny-all, `workspace-write` → whitelist, `danger-full-access` → allow-all. The official **Auto Review** preset is special-cased to whitelist because its full-access sandbox is paired with approval (`ask`) and its reviewer does not inspect per-connection egress. On hosts without the sandbox-policy service, auto resolves to `autoFallback` (`deny-all`).
 
 - **Matching** — `match.network` with `domains` / `ips` / `ports` / `schemes` (globs, wildcards, CIDRs, port ranges; numeric YAML ports are accepted). URL-candidate extraction on the `tools/pre-execute` hot path fires on web-tool arguments, URLs embedded in bash/pwsh command text, and literal URLs in `run_code` program text (`code`); concatenated or runtime-constructed targets are not visible to this extractor. Loopback targets can short-circuit rules per `loopback` policy. IPv4-mapped IPv6 literals are normalized to their IPv4 form before matching, and the proxy connects on the addresses the decision was made on — never a second DNS resolution — a connection whose adjudication resolved no address fails closed (502) instead of dialing the name.
 - **Upstream chaining** — `network.upstreamProxy` (default `off`) sends the connections this proxy **allows** through an upstream proxy: CONNECT asks the upstream for a tunnel (`CONNECT host:port`) and plain-HTTP requests are forwarded to it in absolute form. A blocked target never reaches the upstream — it still gets this plugin's structured 403. Two cases never chain even when an upstream is configured: a **loopback** target (a proxy outside this host cannot route its loopback) and any decision produced by an **`ips`-scoped rule** (chaining hands the hostname to the upstream, so "the connection lands on an address the rules saw" — issue #21 — would stop holding exactly where the rules cared about the address; those decisions keep dialing the adjudicated address directly), plus a target whose scheme has no usable upstream. The upstream's own hostname is operator configuration, not agent input, and is not adjudicated by these rules. A URL carrying credentials is never emitted raw: warnings, `/rules network` and the settings snapshot mask the password (`http://user:***@host:port`). An unreachable upstream, a timeout (10 s), or a non-2xx answer yields **502** — there is deliberately no silent fallback to a direct dial, so a misconfiguration stays visible.
-- **Audit** — denied connections append `permissionRules/network` to the owning session (same adaptive `ignorable` gate), with block counters and recent interceptions in `/rules network` and the settings page.
+- **Audit and approval** — denied connections append `permissionRules/network` to the owning session (same adaptive gate), and mirror to `auditLedgerPath` when configured. A proxy-level `ask` is resolved through the official approval seam using the in-flight shell call when it can be attributed; without an answerer or live session it stays blocked-pending-approval.
 - **Diagnosis** — blocked connections carry a `[network: …]` message naming the blocked target, the mode or rule that decided, and the remediation.
 - **Allow from the settings page** — every recent interception offers an **Allow** action. It writes ONE minimal `match: { network: { domains: [<host>] } }` / `action: allow` rule at the **top** (index 0) of the nearest rule file that actually judges that connection: the project file of the workspace the block was attributed to (the absolute `rulesFile` when one is configured), or, for a session-less host-level block, the file the host chain resolves (absolute `rulesFile` → existing `<processCwd>/<rulesFile>` → configured `fallbackPath` → `<processCwd>/<rulesFile>`, created) — and when several workspaces are loaded, the page first offers a picker, because each connection is judged by its attributed session workspace chain (only unattributed host-level traffic uses the host chain). Index 0 because rules are first-match-wins: appended after an existing `deny` the rule would be dead text. `domains` only, because that dimension is subdomain-inclusive and port/scheme-agnostic, so the host is not re-blocked on its next port; existing comments and untouched rules survive, and the text goes through the same validation gate as a hand edit. The change takes effect immediately — the cached workspace chains AND the session-less host chain are re-read, so no restart and no `/rules reload` — and the decision is recomputed, so the notice reports the REAL outcome and never claims success while the connection is still blocked. It refuses, leaving the file untouched, an unknown workspace, a target outside the known rule sources, the read-only built-in baseline, and a file it cannot read or parse; an already-allowed connection writes nothing. `network.allowHostAction: false` hides the button and makes the RPC refuse.
 
@@ -213,7 +221,7 @@ Most-used keys:
 | `language` | `en` | `/rules` output language: `en`, `zh`, `es`, `pt`, `hi` |
 
 <details>
-<summary>Full configuration table (29 keys)</summary>
+<summary>Full configuration table</summary>
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -234,7 +242,7 @@ Most-used keys:
 | `allowUnmarkedAudit` | `false` | Pre-marker hosts drop the `ignorable` marker; the plugin disables session-log audit with a warning. Set `true` to opt back in |
 | `network.enabled` | `true` | Master switch for the proxy, env injection, and web-tool mode defaults |
 | `network.mode` | `auto` | Policy mode: `auto` follows the sandbox preset, or `deny-all` / `whitelist` / `allow-all` |
-| `network.autoFallback` | `allow-all` | Mode used when `auto` has no sandbox-policy service |
+| `network.autoFallback` | `deny-all` | Mode used when `auto` has no sandbox-policy service |
 | `network.unlisted` | `ask` | Whitelist-mode handling of targets no rule matched: `ask` or `deny` |
 | `network.proxyBind` | `127.0.0.1` | Local proxy bind address (loopback only) |
 | `network.proxyPort` | `0` | Local proxy port; `0` picks a free ephemeral port |
@@ -246,6 +254,15 @@ Most-used keys:
 | `network.allowHostAction` | `true` | Settings-page per-block "allow this host" action: `false` hides the Allow button and makes the `permissionRules/allowHost` RPC refuse (the rule editor is not affected) |
 | `builtin.enabled` | `true` | Built-in high-risk baseline: `false` disables the shipped deny/ask ruleset entirely |
 | `builtin.path` | *(shipped)* | Replacement baseline file (absolute, or relative to `process.cwd()`); validated at mount |
+| `protectPolicyFiles` | `true` | Agent tool calls targeting known rule files, the state file, or the audit ledger are refused by a monotonic guard; the settings RPC is unaffected |
+| `projectRules` | `restrict-only` | Project-local rule files may not contribute allow rules; set `trusted` to restore the old behavior |
+| `trustedProjectRoots` | *(none)* | Workspace roots whose project-local rule files are trusted even under restrict-only |
+| `defaultAction` | `allow` | Action for a call no rule matched: `allow` / `deny` / `ask` |
+| `onMissingPolicy` | `allow` | Action when no user-authored rule file exists (the shipped baseline does not count) |
+| `auditLedgerPath` | *(none)* | Append-only JSONL ledger mirrored with decisions and network blocks |
+| `defaultProfile` | *(none)* | Session profile used when no `/rules profile` choice is stored |
+| `statePath` | `$DSH_HOME/permission-rules/state.json` | Durable per-session profile and grant state |
+| `builtin.immutable` | `true` | Evaluate the shipped baseline before user rules; project/agent allow cannot override it |
 
 </details>
 
@@ -297,22 +314,24 @@ No. Tool names are namespaced and no bare name is taken; the service keys `permi
 
 ## Permissions & data
 
-- **Permissions**: declares `files:read`, `files:watch`, `files:write`, `session:append`, and `network:outbound` in its workshop manifest. `ask` decisions ride the official approval seam — nothing is re-implemented or bypassed.
-- **Data**: rule files are read from disk; normal adjudication writes no rule data — the only write surfaces are the settings-page rule editor and the "Allow" action. No model calls, no reviewer subagents.
-- **Session log**: `permissionRules/decision` is never injected into the model context and is appended with the envelope's `ignorable: true` marker so any harness build loads the log.
+- **Permissions**: declares `files:read`, `files:watch`, `files:write`, `session:append`, and `network:outbound` in its workshop manifest. `ask` decisions ride the official approval seam — nothing is re-implemented or bypassed. A proxy-level `ask` uses the same seam when the connection can be attributed.
+- **Data**: rule files are read from disk; normal adjudication writes no rule data to the policy files. User-facing write surfaces are the settings-page editor/"Allow" action, `/rules profile` + grant state (`statePath`), and the optional `auditLedgerPath`. No model calls, no reviewer subagents.
+- **Session log**: audit rows are log-only, with `ignorable: true`. On the 0.3.x line they are `plugin:dsh-permission-rules/decision`; on older marker-aware hosts they are `permissionRules/decision`. The optional JSONL ledger is independent of both.
 
 ## Known limitations
 
-- **Audit marker on pre-marker and refusing hosts.** `permissionRules/decision` is appended with `ignorable: true`; hosts whose `Session.append` predates the marker (the `0.1.0-rc.1`–`rc.7` and `0.1.1-rc.1`–`rc.7` lines) silently drop it, the `0.1.2-rc` line ships the alpha.5 surface (no append option writes the marker), the `0.1.2-alpha` line refuses plugin events on read even when marked, and the `0.1.3-alpha` and `0.1.5-alpha` lines keep the same surface-only append signature (verified on the published `0.1.3-alpha.1`/`0.1.5-alpha.1` packages) — the runtime pre-checks all of these before the first append and disables session-log audit with a one-time warning. Cross-generation migration refuses marked audit rows too: the `0.1.3-alpha` v1→v2 gate refuses unknown v1 events, and the `0.1.5-alpha` v2→v3 gate refuses every unclassified event (its inventory is frozen to the released v2 vocabulary), so `strip` v1 rows before a 0.1.3 host opens the log and v2 rows before upgrading to a 0.1.5 host. Native v3 logs accept marked plugin rows, so they only need `repair`. Set `allowUnmarkedAudit: true` to opt back in; repair already-written logs with `scripts/repair-session-logs.mjs` (its `strip` mode removes audit rows where the marker cannot help).
-- **Path candidates are heuristic.** Only the documented argument keys feed path matching, and workspace-relative matching is ASCII-case-insensitive only when `caseInsensitivePaths` is on.
+- **Audit marker on pre-marker and refusing hosts.** On pre-0.3 hosts the marker may be dropped or plugin event types refused; the runtime pre-checks and disables the session sink with a one-time warning. The 0.3.x session sink uses the host's experimental plugin-record append (with `auditLedgerPath` as the independent stable fallback), and its availability depends on the host still exposing that API. Set `allowUnmarkedAudit: true` only for a deliberate legacy fallback; repair old logs with `scripts/repair-session-logs.mjs`.
+- **Path candidates are heuristic.** Only the documented argument keys feed path matching unless a tool registers a descriptor; `absolutePaths` sees resolved absolute spellings, and workspace-relative matching is ASCII-case-insensitive only when `caseInsensitivePaths` is on.
 - **Globs are a conservative subset.** No brace expansion — write two patterns, or use regex mode.
 - **The regex backtracking guard is structural, not exhaustive.** Prefer glob mode for untrusted files.
-- **The host's own outbound requests do not go through this proxy.** The injected proxy environment covers **spawned shell children** — which is what the injection is for — and any consumer that reads the proxy names at request time. It does **not** cover the host process's own `fetch`-based traffic: the launcher installs undici's global dispatcher from the **launch environment** before the first plugin mounts, that dispatcher routes by its policy rather than by the environment, and Node samples the proxy environment at start — so a plugin mounting later cannot redirect it. The injected environment also sets `NODE_USE_ENV_PROXY=1`, so a spawned Node child's `fetch`/`node:http` honors the proxy; the host process itself remains unaffected because Node samples that variable at launch. Consequences: provider endpoints do **not** need an allow rule, and `network.injectEnv: false` does not take the host process out of anything. Measured 2026-09-10 on Node 22; reproduce with `scripts/host-egress-probe.mjs`.
+- **The host's own outbound requests do not go through this proxy.** The injected proxy environment covers spawned children (and any consumer that reads the proxy names at request time). The host's `fetch` uses the launcher's dispatcher, installed before plugins load. The plugin *does* rewrite `process.env` while its proxy is active, so other plugins' later children can inherit those names; the settings RPC and the network configuration can turn this off. Host-level fetch, PTC direct network effects, browser/MCP traffic, and remote execution hosts are outside this proxy; `/rules doctor` lists them rather than pretending a rule covers them.
+- **Concurrent-session attribution is an intersection, not identity.** A TCP connection carries no DSH session id. When several sessions have shell calls in flight, the proxy applies the most restrictive decision across all candidate sessions and refuses a proxy `ask` (there is no single agent to attach it to). A single session's shells are still attributed by newest in-flight call. Correct per-agent policy needs the upstream per-execution route seam described in [docs/upstream-seams.md](docs/upstream-seams.md).
+- **Policy state and grants are user-level.** `statePath` and `auditLedgerPath` are plain files owned by the deployment; they are not signed, and an operator must keep them outside agent workspaces. `protectPolicyFiles` refuses agent tool calls that target them, but a same-user process is still outside a plugin's authority.
 - **Upstream chaining covers only what reaches this proxy.** On `dsh-v0.1.7-alpha.1` and later, the harness's own launch-time proxy policy and its subprocess environment overlay can take precedence over the proxy names this plugin injects, so `network.upstreamProxy` describes what happens to the connections this proxy handles — it is not a claim about every outbound path in the host process.
 
 ## Interoperability with other DSH plugins
 
-Verified against **DSH `0.3.0-rc.1`** (the runtime this README ships for) and the high-star plugin set surveyed on 2026-10-05.
+Verified against the **DSH `0.3.0` line (rc.2-compatible)** and the high-star plugin set surveyed on 2026-10-05.
 
 This plugin **does not interfere** with other plugins, including the widely installed high-star ones:
 
@@ -321,9 +340,9 @@ This plugin **does not interfere** with other plugins, including the widely inst
 - **No slot collision.** It registers no client slot key, so it cannot contend for a `shadows-shipped-ui` seat.
 - **No HTTP route collision.** It registers no `webServer` prefix.
 - **No patch-layer collision.** The bundle patch only `insert`s its own row; it never overrides a built-in row's `config`.
-- **No global mutation.** It does not patch prototypes, rewrite `process.env`, or replace the global fetch dispatcher.
+- **Bounded global mutation.** It does not patch prototypes or replace the global fetch dispatcher, but while the network proxy is active it *does* temporarily rewrite the proxy environment variables in `process.env` (and restores them on unmount). This is how spawned children inherit the policy; other plugins' later children can see it, so `network.injectEnv: false` is the isolation knob.
 
-**Shared event listeners are non-interfering by construction.** It observes the ordering-sensitive events `tools/post-execute`, `tools/pre-execute` with `ctx.on()` — Cordis's broadcast registration, where every listener runs and none can starve another. **Every listener here delegates through `next()`**, so the chain is never short-circuited, and a mutation is applied to the value `next()` produced rather than returned in its place:
+**Shared event listeners follow DSH's waterfall contract.** `tools/pre-execute` and `tools/post-execute` are waterfalls; a listener that returns without calling `next()` can starve downstream listeners. This plugin delegates on allow/passthrough, short-circuits only on deny/ask, and registers `ctx.tools.guard()` for deny when the host provides it, so a shipped deny cannot be undone by listener order. On pre-0.3 hosts without the guard seam, deny is still cooperative; `/rules doctor` reports `guard=not-available`.
 
 - `tools/post-execute` — also used by `cc-safety-net` (1576★).
 - `tools/pre-execute` — also used by `cc-safety-net` (1576★).
@@ -332,7 +351,7 @@ Static evidence: `dsh-plugin-doctor` K10–K13 report `pass` for every check on 
 
 ## Collaborating with dsh-auto-review
 
-- `dsh-permission-rules` produces `ask`; `dsh-auto-review` answers on the `approval/request` waterfall with a read-only second-model verdict (or delegates to humans). Mount both for the full closed loop.
+- `dsh-permission-rules` produces `ask`; an external `dsh-auto-review` answers on the `approval/request` waterfall with a read-only second-model verdict (or delegates to humans). Mount both for the full closed loop. The native experiment in DSH 0.3 reviews at `tools/pre-execute` and is not an approval answerer; selecting it does not by itself answer this plugin's asks.
 - Integration-tested: `permissionRules/decision` → `approval/asked` → `autoReview/verdict` → `approval/decided`, with the reviewer replaced by a scripted mock.
 - The `never` approval policy and every fail-closed guarantee of the official harness stay untouched.
 
@@ -356,8 +375,8 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 
 | Surface | Status |
 |---|---|
-| Harness | DeepSeek Harness `dsh-v0.3.0-rc.1` (adapted 2026-11-18, full gate chain): its plugin config is the live settings contract — every field is declared `.volatile()`, the Loader hands `apply` a live reference per field, and a saved edit is committed into the running references WITHOUT remounting the plugin, with out-of-range values refused by the schema before anything is written. A host whose Schemastery predates `volatile()` (before 3.18.3) still mounts and runs this plugin — the fields simply stay ordinary values and the live config form is unavailable — because the marker is applied through a capability probe rather than assumed. `Session.append` on this line still cannot stamp the `ignorable` marker (its third argument is the surface-intent bag, and the envelope field survives for stored-log reads only), so the whole `0.2-alpha` line is pre-checked as unmarked and session-log audit stays disabled by default — `append` reads only `sourceEventSeqs`/`surfaceOp` and freezes the envelope, so it has no code path that could stamp the marker; the earlier `0.1.7-alpha` (adapted 2026-11-18), `0.1.5-rc.2` (adapted 2026-11-18) and `0.1.3-alpha` lines keep the same surface-only append signature, and every `0.2`/`0.3` prerelease is classified with them (a STABLE `0.2.x`/`0.3.x` release is left to the append probe, so a restored marker surface is adopted without a new plugin release). Those lines' log migrations refuse unclassified plugin events even when marked, so `strip` v1 audit rows before a `0.1.3-alpha` host opens the log and v2 audit rows before a `0.1.5-alpha` host migrates it (native v3 logs only need `repair`). |
-| Node | `^22.19.0 \|\| >=24.9.0` |
+| Harness | DeepSeek Harness `0.3.0` line (rc.2-compatible): live `.volatile()` config, capability-probed audit sink, 0.3.x plugin-record audit plus an optional independent JSONL ledger. Pre-0.3 hosts keep the marker-aware fallback and the documented migration caveats. |
+| Node | `^24.22.3 \|\| >=26.13.1` |
 | Platforms | All (host + web settings client) |
 | Model | Any (deny/ask reasons surface through tool results) |
 
@@ -374,7 +393,7 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 ## Development
 
 ```sh
-pnpm install            # node ^22.19 || >=24.9
+pnpm install            # node ^24.22.3 || >=26.13.1
 pnpm run typecheck      # tsc, src + tests
 pnpm run lint           # eslint, src + tests + scripts
 pnpm test               # vitest: 24 spec files

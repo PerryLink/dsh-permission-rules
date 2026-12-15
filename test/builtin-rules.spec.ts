@@ -63,11 +63,24 @@ describe('builtin baseline — data file', () => {
 })
 
 describe('builtin baseline — precedence and integration', () => {
-  it('appends AFTER user rules, so a nearer user rule overrides the baseline', async () => {
+  it('is an immutable floor by default, so a nearer user allow cannot override it', async () => {
     const cwd = tempWorkspace()
     mkdirSync(join(cwd, '.dsh'), { recursive: true })
     writeFileSync(join(cwd, '.dsh', 'rules.yaml'), 'rules:\n  - match: { tools: [bash] }\n    action: allow\n    reason: user allows all bash\n', 'utf8')
     const harness = await mountHarness({ builtin: { enabled: true } }, { cwd })
+    try {
+      const decision = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'rm -rf /' }, agent: harness.agent }))
+      expect(decision.kind).toBe('deny')
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('keeps the historical user-overrides-baseline order when immutable is false', async () => {
+    const cwd = tempWorkspace()
+    mkdirSync(join(cwd, '.dsh'), { recursive: true })
+    writeFileSync(join(cwd, '.dsh', 'rules.yaml'), 'rules:\n  - match: { tools: [bash] }\n    action: allow\n    reason: user allows all bash\n', 'utf8')
+    const harness = await mountHarness({ builtin: { enabled: true, immutable: false } }, { cwd })
     try {
       const decision = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'rm -rf /' }, agent: harness.agent }))
       expect(decision).toEqual({ kind: 'allow' })

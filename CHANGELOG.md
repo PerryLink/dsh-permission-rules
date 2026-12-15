@@ -1,3 +1,29 @@
+## v0.9.0 - 2026-12-15
+
+### Breaking changes
+
+- **The shipped baseline is now an immutable floor.** `builtin.immutable` defaults to `true`: the high-risk baseline is evaluated before every user rule, so a project file or an agent can no longer override a shipped deny/ask. `builtin.immutable: false` restores the old user-overrides-baseline order; `builtin.enabled: false` removes the baseline.
+- **Project-local allow rules are ignored by default.** `projectRules: restrict-only` is the new default. Project rules can still add deny/ask, but an `allow` in a cloned repository is disabled and reported; set `projectRules: trusted` for all workspaces or list selected roots in `trustedProjectRoots`.
+- **`network.autoFallback` defaults to `deny-all`** instead of `allow-all`. A host without the sandbox-policy service no longer silently allows every outbound target in auto mode.
+
+### Added
+
+- **Monotonic deny and policy self-protection.** The plugin registers `ctx.tools.guard()` when the host provides it, so a deny cannot be undone by an earlier `tools/pre-execute` listener returning allow. A hard policy-file guard refuses agent tool calls targeting known rule files, the state file, or the audit ledger (`protectPolicyFiles`, default true; the settings RPC is unaffected). This closes the direct edit/patch/shell self-grant path and documents its residual same-process limitation.
+- **Policy authority controls.** `projectRules`, `trustedProjectRoots`, `builtin.immutable`, `defaultAction` (allow/deny/ask), and `onMissingPolicy` (allow/deny/ask) turn the rule list into an allowlist or a fail-closed missing-policy posture when configured.
+- **New match dimensions.** `absolutePaths` governs host paths outside the workspace, including shell argument/redirect tokens; `effects` matches semantic tool effects from built-in or registered descriptors; `profiles` scopes rules to an additive session profile; `when.host` matches the local or remote execution host.
+- **Semantic tool descriptors.** `ctx.permissionRulesRuntime.describeTool(name, { effects, pathKeys, commandKeys, urlKeys })` lets a tool plugin declare what it does and where non-standard arguments live. Built-ins carry descriptors, MCP tools carry `mcp.tool` + `unknown`, and every unclassified tool gets the explicit `unknown` effect.
+- **Session profiles, grants, and doctor.** `/rules profile [name|none]`, `/rules grants`, `/rules grant <rule-id>`, `/rules revoke <rule-id>`, and `/rules doctor` manage additive profiles and explicit ask grants, and expose the enforcement grade. Profile/grant state is persisted in `statePath` (default `$DSH_HOME/permission-rules/state.json`) and audit rows carry `profile`, `granted`, and `policyHash`.
+- **Independent audit ledger.** `auditLedgerPath` mirrors decisions and network blocks as versioned JSONL, independent of the host's experimental plugin-record API and session-log format. Operator-facing command excerpts are redacted for bearer tokens, URL credentials, common key/value secrets, and provider token shapes.
+- **Network policy hardening.** The proxy now uses the attributed session's sandbox mode, special-cases the official Auto Review preset to `whitelist` (instead of inheriting its full-access sandbox as allow-all), refuses remote shell egress in restricting modes, resolves proxy-layer `ask` through the official approval seam when attributable, and uses the intersection of candidate session policies when several sessions have shells in flight (refusing an ambiguous `ask`). A single session still attributes by newest in-flight call.
+- **Audit capability fallback.** On an unresolvable host version (the normal profile-install case), audit probes the available plugin-record appender instead of treating the unknown version as "audit off"; known older lines keep the legacy marker path. The compatibility metadata and CI matrix also gain `0.3.0-rc.2`.
+- **Docs.** The 0.3.0 network/Auto interaction, concurrent-session attribution, new dimensions, commands, and upstream requests are documented in `docs/rules-format*.md` and `docs/upstream-seams.md`.
+
+### Fixed
+
+- **The README no longer claims no global mutation or Cordis broadcast semantics.** The proxy does temporarily rewrite proxy variables in `process.env`; `tools/pre-execute`/`tools/post-execute` are waterfalls, and the new guard is what makes deny monotonic. Both corrections are reflected in the documented limits and `doctor`.
+- **The 0.3.x audit bridge no longer disables itself on profile installs** solely because `@deepseek-ai/dsh-session/package.json` is unresolvable; the API capability is probed instead.
+- **Corrected the previous release's DSH range claim:** the package declares `>=0.2.2-0 <0.4.0-0`, not `<0.3.0`.
+
 ## v0.8.17 - 2026-12-15
 
 ### Fixed
@@ -7,7 +33,7 @@
 
 ### Changed
 
-- **Host matrix and declared ranges now match what is actually tested.** `engines.dsh` is the single range `>=0.2.2-0 <0.3.0` (the old union also admitted `<0.4.0`, including the untested 0.3 line) and `engines.node` is `^24.22.3 || >=26.13.1`, matching the host. The compat workflow probes both npm lines (`0.2.2-rc.5` latest and `0.2.3-alpha.4` alpha) on Node 24 instead of a hardcoded `0.2.1-alpha.1`; `dshWorkshop.compatibility.dshVersions` gains `0.2.2-rc.5` and `0.2.3-alpha.4`. `pnpm run check` now runs a new `check:version` gate (README/current version, compatibility list, engines), and `check:published` compares the package version with the npm `latest` tag for release hygiene. The `@deepseek-ai/dsh-*` peer ranges are left as-is: the host reads `engines.dsh`, and widening the peer unions only complicates resolution.
+- **Host matrix and declared ranges now match what is actually tested.** `engines.dsh` is the single range `>=0.2.2-0 <0.4.0-0` and `engines.node` is `^24.22.3 || >=26.13.1`, matching the host. The compat workflow probes both npm lines (`0.2.2-rc.5` latest and `0.2.3-alpha.4` alpha) on Node 24 instead of a hardcoded `0.2.1-alpha.1`; `dshWorkshop.compatibility.dshVersions` gains `0.2.2-rc.5` and `0.2.3-alpha.4`. `pnpm run check` now runs a new `check:version` gate (README/current version, compatibility list, engines), and `check:published` compares the package version with the npm `latest` tag for release hygiene. The `@deepseek-ai/dsh-*` peer ranges are left as-is: the host reads `engines.dsh`, and widening the peer unions only complicates resolution.
 
 ## v0.8.8 - 2026-11-25
 

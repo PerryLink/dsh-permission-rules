@@ -1,6 +1,8 @@
 # dsh-permission-rules rule file format
 
-The rule file is a YAML document, discovered per session working directory: `<cwd>/.dsh/rules.yaml` by default. The `rulesFile` config can rename it or pin an absolute path; `searchUp: true` additionally merges every matching file from the session cwd up to the filesystem root (nearest first, so a child can override a parent); when discovery finds nothing, `fallbackPath` is used; with neither, an empty rule set applies (everything passes through).
+The rule file is a YAML document, discovered per session working directory: `<cwd>/.dsh/rules.yaml` by default. The `rulesFile` config can rename it or pin an absolute path; `searchUp: true` additionally merges every matching file from the session cwd up to the filesystem root (nearest first, so a child can override a parent); when discovery finds nothing, `fallbackPath` is used; with neither, an empty rule set applies and unmatched calls follow `defaultAction` (allow by default).
+
+Project-local rule files are **restrict-only by default**: their `allow` rules are disabled and reported, because a cloned repository or a writing agent must not be able to widen its own policy. Set `projectRules: trusted` for all workspaces, or list selected roots in `trustedProjectRoots`, to restore project-local allow rules. A `deny` or `ask` in a project file always remains effective.
 
 A JSON Schema for this format ships at `rules-format.schema.json`; wire it into editors with the first line:
 
@@ -17,7 +19,7 @@ rules:        # rule list, evaluated in written order; may be omitted or empty
     reason: ...
 ```
 
-Only `rules` is allowed at the top level; each rule allows only `match`, `action`, `reason`, `enabled`, `id`, `description`, `tags`; each `match` allows only `tools`, `agents`, `params`, `paths`, `absent`, `when`, `network`. Any unknown field fails the load loudly — never silently ignored.
+Only `rules` is allowed at the top level; each rule allows only `match`, `action`, `reason`, `enabled`, `id`, `description`, `tags`; each `match` allows only `tools`, `agents`, `params`, `paths`, `absolutePaths`, `effects`, `profiles`, `absent`, `when`, `argv`, `network`. Any unknown field fails the load loudly — never silently ignored.
 
 ## match dimensions (AND)
 
@@ -27,12 +29,15 @@ Only `rules` is allowed at the top level; each rule allows only `match`, `action
 | `agents` | `string[]` | Agent-identity selector globs against the caller's session header candidates: `main` (top-level sessions), `subagent` (subagent children), and `preset:<name>` (when a preset composed the agent). **Any selector matching any candidate** satisfies the dimension; empty/absent = unrestricted. Unknown identity (no candidates) never matches, so agent-scoped rules fail closed. |
 | `params` | `Record<string, string \| number \| boolean \| (…)[]>` | Argument key → pattern (or pattern list). **Every listed key must be present AND match** (AND); absent = unrestricted. Scalars match as strings (numbers/booleans stringified); array elements match any-of; nested objects contribute their scalar leaves (depth-capped at 8). A `!`-prefixed pattern negates: the value must NOT match it; a key with only negations matches when the key is present and no negation hits (quote `!` patterns in YAML: `"!git*"`). `/` is an ordinary character in params patterns — `*` crosses it. |
 | `paths` | `string[]` | Workspace-relative path patterns; any candidate matching any pattern satisfies the dimension. Candidates come from argument values under these keys at ANY nesting depth (depth-capped): `path` `paths` `file` `files` `file_path` `dir` `directory` `directories` `cwd` `workspace` `root` `target` `targets` `output`. Candidates are lexically normalized and symlink-resolved; anything that lands outside the workspace is dropped (`paths` addresses workspace-relative paths only) — see "Path normalization and symlinks" below. In path patterns `*` does not cross `/`; `**` crosses any depth (including zero). With `caseInsensitivePaths` on (Windows default) the root comparison and the patterns ignore ASCII case. |
+| `absolutePaths` | `string[]` | Absolute host-path patterns. Every path candidate is also resolved against the workspace root and matched in its absolute spelling, so `**/.ssh/**`, `/etc/shadow`, or `C:/Users/*/.aws/**` can govern paths outside the workspace. Shell argument and redirect tokens participate too. Realpath is additive for local calls; remote host calls use the lexical spelling only. |
+| `effects` | `string[]` | Semantic effect labels from tool descriptors (ANY match against the call's effects). Built-ins: `fs.read`, `fs.write`, `fs.delete`, `exec.shell`, `web.fetch`, `net.egress`, `code.execute`, `mcp.tool`; any tool with no descriptor has `unknown`. Tool plugins can add effects with `ctx.permissionRulesRuntime.describeTool()`. |
+| `profiles` | `string[]` | Profile selectors (globs); a rule with this dimension fires only while the session's `/rules profile` matches. Rules without it apply to every profile. Profiles are additive: base rules still apply. |
 | `absent` | `string[]` | Argument keys that must be ABSENT; **every listed key must be missing** (non-object arguments satisfy this trivially). |
-| `when` | `{ env, platform }` | Host conditions: `env` is env-var name → pattern(s), **every listed var must be present AND match**; `platform` is any-of a closed list (`aix` `android` `darwin` `freebsd` `linux` `openbsd` `sunos` `win32`). |
+| `when` | `{ env, platform, host }` | Host conditions: `env` is env-var name → pattern(s), **every listed var must be present AND match**; `platform` is any-of a closed list (`aix` `android` `darwin` `freebsd` `linux` `openbsd` `sunos` `win32`); `host` matches the execution host id (`local` for the local host) with globs. |
 | `argv` | `{ command, args, anyArg, pipeline }` | Shell command decomposition scope: matches a command-string argument (`command`/`cmd`/`script`/`command_line`/`commandLine`) whose wrapper-aware lexical decomposition satisfies every listed field. `command` matches any simple-command word (or its basename); `pipeline` matches the wrapper-stripped command words joined by `|`; `args` requires every pattern to match some token; `anyArg` requires some token to match a pattern (both support `!` negation). Argument tokens include redirect targets. See the next section. |
 | `network` | `{ domains, ips, ports, schemes }` | Network scope (a network rule): the call must carry a URL candidate satisfying every listed dimension. `domains` (subdomain-inclusive unless wildcarded), `ips` (literals/globs/CIDRs), `ports` (`*`, one port, or a range), `schemes` (`http`/`https`). See the next section. |
 
-All dimensions are ANDed: a rule matches only when **every non-empty dimension matches**. Rules evaluate in order — **the first match wins**; no match = passthrough.
+All dimensions are ANDed: a rule matches only when **every non-empty dimension matches**. Rules evaluate in order — **the first match wins**. An unmatched call is passthrough when `defaultAction` is `allow`; set it to `deny` or `ask` for an allowlist posture.
 
 ## Path normalization and symlinks
 
@@ -41,7 +46,7 @@ Before matching, every `paths` candidate goes through two steps:
 1. **Lexical normalization.** Separators become `/`; `.` and `..` collapse with path semantics (`sub/../secrets/key` → `secrets/key`); an absolute path is collapsed before its workspace-root prefix is stripped. A candidate that collapses OUTSIDE the workspace — an absolute path, or a relative spelling such as `../shared/x` — is dropped: `paths` addresses workspace-relative paths only and cannot name a file outside it. Root-prefix comparison ignores ASCII case when `caseInsensitivePaths` is on; drive-letter comparison always ignores ASCII case on Windows.
 2. **Symlink resolution.** For a candidate that exists on disk, the OS realpath (`fs.realpathSync.native`, failures swallowed) is added as a second candidate for the same patterns; a real path outside the workspace is dropped. When the path does not exist yet (typically a `write`/`edit` target), the deepest existing ancestor is resolved and the missing tail re-appended, so `link/new` (`link -> secrets`) still matches `secrets/**`; when no ancestor can be resolved, only the lexical form remains. A failed probe is not an error and never removes the lexical candidate.
 
-So `secrets/**` matches `secrets/key`, `sub/../secrets/key`, and `link/key` (`link -> secrets`), while `../outside/key` matches no workspace rule — to block paths outside the workspace, pair this with the host sandbox or another gate; `paths` cannot name them. Matching happens at `tools/pre-execute` time: the filesystem can still change between the decision and the actual read/write (TOCTOU). This is a policy layer, not a kernel sandbox — pair it with the host sandbox when a hard guarantee is required.
+So `secrets/**` matches `secrets/key`, `sub/../secrets/key`, and `link/key` (`link -> secrets`), while `../outside/key` matches no workspace rule — use `absolutePaths` to name host paths outside the workspace. Matching happens at `tools/pre-execute` time: the filesystem can still change between the decision and the actual read/write (TOCTOU). This is a policy layer, not a kernel sandbox — pair it with the host sandbox when a hard guarantee is required.
 
 ## network dimension
 
@@ -170,7 +175,7 @@ rules:
 
 ## Built-in high-risk baseline
 
-The plugin ships a built-in high-risk baseline at `rules/builtin-high-risk.yaml` (deny/ask rules for destructive commands, privilege escalation, download-and-execute, and sensitive paths). It is **enabled by default** and appended AFTER every user rule file (project chain → `searchUp` → `fallback`), so first-match semantics let any nearer user rule override it; with no user rules it applies alone. `/rules` attributes the baseline rules to their shipped source file.
+The plugin ships a built-in high-risk baseline at `rules/builtin-high-risk.yaml` (deny/ask rules for destructive commands, privilege escalation, download-and-execute, and sensitive paths). It is **enabled by default and immutable**: its rules are evaluated BEFORE user rules, so a project or agent cannot override a shipped deny/ask. Set `builtin.immutable: false` to restore user-overrides-baseline order, or `builtin.enabled: false` to remove it. `/rules` attributes the baseline rules to their shipped source file.
 
 - Disable entirely with `builtin.enabled: false`.
 - Swap the file with `builtin.path` (absolute, or relative to `process.cwd()`).
@@ -180,7 +185,7 @@ The shipped baseline is an example, not an exhaustive policy — extend it with 
 
 ## Division of labor with dsh-auto-review
 
-This plugin only produces `ask` decisions; the `ask` goes to the official `ctx.approval` approval seam. With `dsh-auto-review` mounted, its answerer claims matching requests and delivers a second-model verdict; otherwise a human answers; with neither, the official seam fails closed (`unavailable` → denied). This plugin **never** starts a reviewer subagent.
+This plugin only produces `ask` decisions; the `ask` goes to the official `ctx.approval` approval seam. An external approval answerer such as `dsh-auto-review` can claim the request and deliver a second-model verdict; otherwise a human answers; with neither, the official seam fails closed (`unavailable` → denied). The native `auto` permission preset is a `tools/pre-execute` reviewer, not an `approval/request` answerer, so selecting it does not automatically answer this plugin's asks. This plugin **never** starts a reviewer subagent.
 
 ## Audit event (`permissionRules/decision`)
 
@@ -191,8 +196,11 @@ Every `tools/pre-execute` decision is written as a **log-only** `permissionRules
 | `ruleIndex` | hit | 0-based position in the **merged chain**. Rule reordering, insertion/removal, or isolated load errors move it; kept for cross-checking `/rules` numbering. |
 | `ruleId` | hit | Stable rule identity: the explicit `id`, or `auto:<16 hex>`, a content fingerprint (see the previous section). Stable across reorders, reformatting, and file moves; changes when the rule content changes. |
 | `passthroughReason` | passthrough | Why nothing hit. `no-match` = a healthy chain was evaluated and no rule matched (routine traffic); `rules-not-loaded` = the effective rules are not the full policy on disk — a file-level load/reload failure left an empty or previous chain, or per-rule load errors disabled entries (a governance event); `out-of-scope` = no rule file applies to this workspace, so there was no policy to match. |
+| `policyHash` | all | 16-hex SHA-256 fingerprint of the effective rule chain (content ids + enabled flags + order), `defaultAction`, `onMissingPolicy`, network mode, and active profile. Two hosts can compare it without sharing absolute paths. |
+| `profile` | all, when set | Session profile selected by `/rules profile`. |
+| `granted` | ask hit | `true` when a user-issued `/rules grant` satisfied the rule's ask; the rule row still records `action: ask` and the real downstream `outcome`. |
 
-`source` names the matched rule's file on a hit, or the nearest effective file (or `''`) on a passthrough. The existing `action`, `ruleIndex`, `reason`, `outcome`, `source`, and `dryRun` semantics are unchanged; `permissionRules/network` is untouched this round (it still carries only `ruleIndex`).
+`source` names the matched rule's file on a hit, or the nearest effective file (or `''`) on a passthrough. On 0.3.x the session sink uses the host's plugin-record API (`plugin:dsh-permission-rules/decision`); older marker-aware hosts use `permissionRules/decision`. The optional `auditLedgerPath` writes the same rows, plus `permissionRules/network` blocks, to an append-only versioned JSONL ledger independent of both event shapes.
 
 ## Loading and hot reload
 
@@ -202,7 +210,9 @@ Every `tools/pre-execute` decision is written as a **log-only** `permissionRules
 - An absolute `rulesFile` or a configured `fallbackPath` is validated at plugin mount: missing or file-level invalid fails the mount; a single invalid rule inside the file only disables that rule.
 - File changes reload through Chokidar with a debounce (`watch`, `watchStabilityThresholdMs`); a FILE-level failed reload keeps the previous rules and only warns — never crashes; a single bad rule only disables itself. `/rules reload` triggers the same path manually; `/rules decisions` and `/rules test` inspect the trail and dry-run the rules.
 - Expected-but-absent rule files (the project file when it is not in effect, a fallback after it was deleted) are watched through their deepest existing ancestor directory: creating one mid-session is adopted automatically without a manual reload. Under `searchUp` only the immediate cwd-level candidate is watched — creating a rule file in a deeper ancestor still needs `/rules reload`.
-- `/rules` lists the active rules (with `list` as an explicit alias); in multi-file chains every rule line is attributed to its own source file.
-- `/rules test` accepts leading flags: `--cwd <dir>` evaluates against another workspace (rule discovery AND path normalization), `--env KEY=VALUE` (repeatable) overrides host env for `when.env`, `--agent <selector>` (repeatable) supplies identity candidates for the `agents` dimension, and `--platform <name>` overrides the host platform for `when.platform`.
+- `/rules` lists the active rules (with `list` as an explicit alias); in multi-file chains every rule line is attributed to its own source file. `builtin.immutable` (default true) makes the shipped baseline a non-overridable floor; project-local `allow` rules are disabled by default unless the workspace is listed in `trustedProjectRoots` or `projectRules: trusted`.
+- `/rules profile [name|none]`, `/rules grants`, `/rules grant <rule-id>`, and `/rules revoke <rule-id>` manage the session's additive profile and explicit ask grants. Grant rows are user commands, never inferred from a model or an approval outcome.
+- `/rules doctor` prints the enforcement grade as stable key=value lines: guard kind, session audit/ledger status, trust settings, effective network mode, current profile, and known uncovered paths (host fetch, PTC direct effects, browser/MCP traffic).
+- `/rules test` accepts leading flags: `--cwd <dir>` evaluates against another workspace (rule discovery AND path normalization), `--env KEY=VALUE` (repeatable) overrides host env for `when.env`, `--agent <selector>` (repeatable) supplies identity candidates for the `agents` dimension, `--profile <name>` selects a profile, `--platform <name>` overrides the host platform for `when.platform`, and `--host <id>` selects an execution host.
 - `enforce: false` puts the plugin in dry-run mode: deny/ask hits are audit-logged with a `dryRun` marker (keeping the would-be action and the real downstream outcome) and every call passes through — use it to trial a new policy in production before enforcing it. `/rules` prints a dry-run notice while the mode is active.
 - The settings page's **Allow** action inserts a `match.network.domains` allow rule at the HEAD of the nearest rule file that actually judges the connection (rules are first-match-wins, so one appended behind an existing matching `deny` would be dead text), and the write re-reads the rule chains immediately — including the session-less host chain — so no restart is needed.
