@@ -84,7 +84,7 @@ describe('audit host-capability degradation', () => {
     // appender is still resolvable from the host entrypoint; using it is
     // safer AND keeps audit working. Only an unavailable capability falls
     // back to the fail-closed marker gate.
-    const harness = await mountHarness({ allowUnmarkedAudit: false }, { cwd })
+    const harness = await mountHarness({ allowUnmarkedAudit: false }, { cwd, auditFormat: 'plugin' })
     const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
     const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
     const versionSpy = vi.spyOn(runtime as unknown as { peerVersion(): string | null }, 'peerVersion').mockReturnValue(null)
@@ -116,20 +116,16 @@ describe('audit host-capability degradation', () => {
     }
   })
 
-  it('the installed unmarked peer (0.3.0-alpha.1) writes NO audit row: the version pre-check fires before the first append', async () => {
+  it('an unmarked 0.3.0-alpha.1 peer writes NO audit row: the version pre-check fires before the first append', async () => {
     const cwd = tempWorkspace()
-    // No peerVersion mock — this is the real pinned peer (0.3.0-alpha.1,
-    // verified against the published package), whose Session.append accepts
-    // the third argument and silently drops it (its only reads are
-    // `sourceEventSeqs`/`surfaceOp`, and the returned envelope carries no
-    // `ignorable`). That is exactly the host the pre-check must
-    // classify as unmarked, or the first decision would land an unmarked row
-    // and make the session unresumable.
+    // The pinned dev peer is now 0.3.0-rc.2, so simulate the published
+    // 0.3.0-alpha.1 line through the peer-version seam. That line's
+    // Session.append accepts the third argument and silently drops it, which
+    // is exactly the host the pre-check must classify as unmarked.
     const harness = await mountHarness({ allowUnmarkedAudit: false }, { cwd })
     const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
-    const peer = (runtime as unknown as { peerVersion(): string | null }).peerVersion()
-    expect(peer).not.toBeNull()
-    expect(isUnmarkedHostVersion(peer as string)).toBe(true)
+    const versionSpy = vi.spyOn(runtime as unknown as { peerVersion(): string | null }, 'peerVersion').mockReturnValue('0.3.0-alpha.1')
+    expect(isUnmarkedHostVersion('0.3.0-alpha.1')).toBe(true)
     const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
     try {
       expect((await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))).kind).toBe('allow')
@@ -140,6 +136,7 @@ describe('audit host-capability degradation', () => {
       expect(unmarkedWarnings).toHaveLength(1)
       expect(String(unmarkedWarnings[0]?.[0])).toContain('allowUnmarkedAudit')
     } finally {
+      versionSpy.mockRestore()
       warn.mockRestore()
       removeWorkspace(cwd)
     }

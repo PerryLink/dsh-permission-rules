@@ -24,7 +24,7 @@ describe('supportsPluginRecordAudit', () => {
 describe('plugin-record audit path', () => {
   it('writes a marked plugin record on 0.3.0-rc.2 hosts and does not warn', async () => {
     const cwd = tempWorkspace()
-    const harness = await mountHarness({ allowUnmarkedAudit: false }, { cwd })
+    const harness = await mountHarness({ allowUnmarkedAudit: false }, { cwd, auditFormat: 'plugin' })
     const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
     const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
     const versionSpy = vi.spyOn(runtime as unknown as { peerVersion(): string | null }, 'peerVersion').mockReturnValue('0.3.0-rc.2')

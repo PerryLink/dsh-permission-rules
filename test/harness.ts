@@ -1,6 +1,6 @@
 /**
  * Shared test harness: real Cordis Context + real Session/Commands/
- * SessionProjectionRegistry/ApprovalService from the pinned `0.2.3-alpha.4` dev
+ * SessionProjectionRegistry/ApprovalService from the pinned `0.3.0-rc.2` dev
  * peers, scripted subagent/tools mocks for the dsh-auto-review integration,
  * and a minimal fake Agent.
  * @module dsh-permission-rules/test/harness
@@ -9,6 +9,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import Commands from '@deepseek-ai/dsh-commands'
@@ -182,6 +183,8 @@ export async function mountHarness(
     cwd?: string
     approval?: boolean
     reviewer?: () => ScriptedReview
+    /** Test-only: keep the historical legacy event unless a spec exercises the 0.3.x plugin-record sink. */
+    auditFormat?: 'legacy' | 'plugin'
   } = {},
 ): Promise<Harness> {
   const cwd = options.cwd ?? tempWorkspace()
@@ -221,13 +224,10 @@ export async function mountHarness(
   // `watch: true`. Real chokidar watchers on the temp workspaces trip a
   // libuv assertion (src\win\fs-event.c) on Windows + Node 24 when the
   // dirs are removed mid-test, crashing the coverage worker.
-  // Session-log audit is opted IN by default for the same reason: the real
-  // 0.2.2-rc.1 prerelease peer cannot stamp the envelope marker, but most
-  // specs assert on the audit events landing regardless of host capability, and
-  // `allowUnmarkedAudit: true` skips the version pre-check and the append
-  // probe; the degradation default itself is covered by
-  // test/audit-support.spec.ts (which simulates the unmarked lines through
-  // the peer-version seam).
+  // Historical specs assert the legacy `permissionRules/*` event names. On
+  // 0.3.0-rc.2 the production sink is the plugin-record API, so the fixture
+  // spies the runtime's appender to keep those specs on the legacy shape;
+  // plugin-record.spec opts back in with `auditFormat: 'plugin'`.
   // Most historical specs exercise project allow rules. The package default
   // is `projectRules: 'restrict-only'`; opt the shared test fixture into the
   // trusted mode and let the hardening spec override it explicitly.
@@ -240,6 +240,12 @@ export async function mountHarness(
     builtin: { enabled: false },
     ...pluginConfig,
   })
+  if (options.auditFormat !== 'plugin') {
+    const runtime = ctx.get('permissionRulesRuntime') as { pluginRecordAppender?: () => unknown } | undefined
+    if (runtime !== undefined && typeof runtime.pluginRecordAppender === 'function') {
+      vi.spyOn(runtime as unknown as { pluginRecordAppender(): unknown }, 'pluginRecordAppender').mockReturnValue(null)
+    }
+  }
   const injected: UserMessage[] = []
   const agent = makeAgent(session, injected)
   return { ctx, session, agent, injected, cwd, subagents, guards }

@@ -500,6 +500,19 @@ export class PermissionRulesRuntime {
     })
   }
 
+  /**
+   * Whether a write target is a project-local rule source whose allow rule
+   * will be ignored under `projectRules: restrict-only`. Used by the
+   * settings-page Allow action so it refuses instead of writing a file the
+   * runtime then discards.
+   */
+  private isUntrustedProjectPolicy(path: string, cwd: string): boolean {
+    if (this.config.projectRules === 'trusted' || isAbsolute(this.config.rulesFile)) return false
+    const expected = join(cwd, this.config.rulesFile)
+    if (path === expected) return !this.isTrustedProjectSource(path)
+    return this.resolveProjectSources(cwd).includes(path) && !this.isTrustedProjectSource(path)
+  }
+
   /** Resolve an existing path on the host, falling back to the lexical spelling. */
   private canonicalPath(path: string): string {
     const resolved = resolve(path)
@@ -1956,6 +1969,13 @@ export class PermissionRulesRuntime {
       })
     } catch (error: unknown) {
       return fail(error instanceof Error ? error.message : String(error))
+    }
+    const policyCwd = request.cwd ?? process.cwd()
+    if (this.isUntrustedProjectPolicy(path, policyCwd)) {
+      return fail(
+        `refusing to write an allow rule to ${path}: project policy is restrict-only, so that rule would be ignored. Set projectRules: trusted, add ${policyCwd} to trustedProjectRoots, or use a trusted fallback/rulesFile.`,
+        path,
+      )
     }
     const existed = existsSync(path)
     let existing = ''

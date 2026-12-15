@@ -611,6 +611,24 @@ describe('settings-page Remote service', () => {
  * idempotence.
  */
 describe('settings-page allow-host action (issue #19 item 3)', () => {
+  it('refuses to write an allow rule into an untrusted project file', async () => {
+    const cwd = tempWorkspace()
+    const harness = await mountHarness({
+      projectRules: 'restrict-only',
+      network: { enabled: true, injectEnv: false, mode: 'whitelist', unlisted: 'deny' },
+    }, { cwd })
+    const runtime = runtimeOf(harness)
+    try {
+      runtime.rulesFor(cwd)
+      const result = runtime.allowHost({ cwd, host: 'blocked.example', scheme: 'https', port: 443 })
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain('restrict-only')
+      expect(existsSync(join(cwd, '.dsh', 'rules.yaml'))).toBe(false)
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
   /** The blocked target every case uses: a literal, so no DNS is involved. */
   const HOST = '127.0.0.1'
 
