@@ -327,6 +327,7 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 - **宿主自身的出站请求不经过本代理。** 注入的代理环境覆盖派生的子进程（以及请求时读取代理变量名的消费者）。宿主 `fetch` 使用 launcher 在插件加载前安装的 dispatcher。插件**确实**会在代理活动期间改写 `process.env`，因此其他插件后续派生的子进程可能继承这些代理名；可用设置页或网络配置关闭。宿主级 fetch、PTC 直接网络效果、浏览器/MCP 流量和远端执行主机都在此代理之外；`/rules doctor` 会列出它们，而不是假装有规则覆盖。
 - **并发会话的归属是交集，不是身份。** TCP 连接不携带 DSH 会话 id。多个会话同时有 shell 调用在途时，代理会取所有候选会话中最严格的裁决，并拒绝代理层 `ask`（无法确定该把审批挂给哪个 agent）。单会话的多个 shell 仍按最新在途调用归属。正确的按 agent 策略需要 [docs/upstream-seams.md](docs/upstream-seams.md) 所述的每执行路由接缝。
 - **策略状态与授权是用户级的。** `statePath` 与 `auditLedgerPath` 是部署方拥有的普通文件，未签名；运维必须把它们放在 agent 工作区之外。`protectPolicyFiles` 会拒绝指向它们的 agent 工具调用，但同用户进程仍在插件权限之外。
+- **没有内容污点引擎。** 已存储的网络拦截记录会对常见 secret 形态脱敏，但这不是数据流追踪：插件无法判断某个被允许的网络参数是否由更早的秘密读取派生。请把目标/能力规则当作预防、把脱敏当作日志卫生；完整 provenance 需要 [docs/upstream-seams.md](docs/upstream-seams.md#7-data-flow-and-taint-provenance) 中的宿主接缝。
 - **链式只覆盖到达本代理的流量。** 在 `dsh-v0.1.7-alpha.1` 及之后的宿主上，harness 自身的启动期代理策略与其子进程环境覆盖可能优先于本插件注入的代理名，因此 `network.upstreamProxy` 描述的是本代理所处理连接的去向——它不是关于宿主进程每一条出站路径的断言。
 
 ## 与其他 DSH 插件的互操作性

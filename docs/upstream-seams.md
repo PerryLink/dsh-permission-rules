@@ -131,3 +131,33 @@ but a policy layer cannot impose its rules on those target hosts.
 **Acceptance.** A deployment can choose fail-closed for remote/PTC/opaque
 effects, and a tool result can explain which enforcement layer actually
 applied.
+
+## 7. Data-flow and taint provenance
+
+**Problem.** A permission rule sees one call's arguments, not where those
+arguments came from. The plugin can forbid `read` of a secret or an egress
+destination, but it cannot tell that an allowed `write`/network argument was
+derived from a secret read earlier in the turn. It also cannot inspect the
+body of an outbound request at the proxy (the proxy is a CONNECT/HTTP routing
+layer; encryption and streaming put the payload outside a destination-based
+decision).
+
+**Current workaround.** Network block records redact URL credentials, bearer
+tokens, common `key=value` secrets, and provider token shapes. Rules can
+combine path, effect, agent, profile, and network dimensions, and a strict
+deployment can deny `run_code`/egress. This is policy by destination and
+capability, not content taint.
+
+**Request.**
+
+- optional provenance tags on tool results (for example "contains secret read
+  from path X") that later calls and the network decision hook can consume;
+- a content-aware egress hook at the point where a request body is available,
+  with a stable way to ask a policy provider without replacing the global
+  dispatcher;
+- a host-level redaction result channel so a policy layer can mask content
+  before it reaches the model without mutating tool contracts.
+
+**Acceptance.** A deployment can express "content derived from these secret
+files may not leave through any web, shell, PTC, or MCP channel" as one policy,
+and a blocked decision explains the provenance rather than only the target.

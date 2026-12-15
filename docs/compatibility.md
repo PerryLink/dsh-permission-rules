@@ -38,3 +38,5 @@ This file keeps no separate version matrix of its own.
   independent JSONL ledger is the stable fallback, and `permissionRules/network`
   approval attribution is best-effort under concurrent sessions (the proxy uses
   the most restrictive intersection and refuses an ambiguous ask).
+- No content-taint/data-flow tracking: network log redaction is not a provenance
+  decision, and the proxy does not inspect encrypted or streaming bodies.
