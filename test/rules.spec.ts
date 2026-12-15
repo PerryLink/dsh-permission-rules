@@ -571,6 +571,15 @@ rules:
     expect(matchRules(set, 'bash', 'not-an-object', CWD)).toBeUndefined()
   })
 
+  it('evaluates every argv field on one simple command instead of stitching tokens across commands', () => {
+    const set = rules('rules:\n  - match: { tools: [bash], argv: { command: "curl", args: ["*evil*"] } }\n    action: deny\n    reason: cross-command\n')
+    expect(matchRules(set, 'bash', { command: 'curl x; echo evil' }, CWD)).toBeUndefined()
+    expect(matchRules(set, 'bash', { command: 'echo x; curl evil' }, CWD)?.rule.action).toBe('deny')
+    // A negative token in another simple command must not veto this command.
+    const negative = rules('rules:\n  - match: { tools: [bash], argv: { command: "rm", anyArg: ["!*safe*"] } }\n    action: deny\n    reason: no safe flag\n')
+    expect(matchRules(negative, 'bash', { command: 'rm -rf /; echo safe' }, CWD)?.rule.action).toBe('deny')
+  })
+
   it('fails loud on unknown argv fields and an empty argv block', () => {
     expect(() => parseRulesDocument('rules:\n  - match: { argv: { command: "rm", extra: 1 } }\n    action: deny\n    reason: x')).toThrow(/argv: unknown field/)
     expect(() => parseRulesDocument('rules:\n  - match: { argv: {} }\n    action: deny\n    reason: x')).toThrow(/argv block must name at least one/)

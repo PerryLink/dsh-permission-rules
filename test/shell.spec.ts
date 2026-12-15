@@ -211,6 +211,21 @@ describe('expandShellCommand — prefix wrappers', () => {
     }
   })
 
+  it('expands env --split-string / -S payloads like the command env executes', () => {
+    for (const command of [
+      "env -S 'rm -rf /'",
+      "env --split-string 'rm -rf /'",
+      "env --split-string='rm -rf /'",
+      "env -S'rm -rf /'",
+      "env -iS 'rm -rf /'",
+      "sudo env -S 'rm -rf /'",
+      "env -S 'sudo rm -rf /'",
+      `env -S 'bash -c "rm -rf /"'`,
+    ]) {
+      expect(argvOf(command), command).toContainEqual(['rm', '-rf', '/'])
+    }
+  })
+
   it('leaves quoted payload text of non-shell commands opaque', () => {
     expect(argvOf(`echo 'rm -rf /'`)).toEqual([['echo', 'rm -rf /']])
   })

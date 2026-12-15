@@ -761,21 +761,24 @@ function matchArgv(rule: CompiledRule, args: Record<string, unknown>): boolean {
   if (argv === undefined) return true
   const commands = normalizeExpandedCommands(extractCommandCandidates(args).flatMap(text => expandShellCommand(text)))
   if (commands.length === 0) return false
-  if (argv.command.length > 0 && !commands.some(command => argv.command.some(regex => regex.test(command.command) || regex.test(shellCommandBasename(command.command))))) return false
-  if (argv.pipeline.length > 0) {
-    const pipelines = new Set(commands.map(command => command.pipeline))
-    if (!argv.pipeline.some(regex => [...pipelines].some(signature => regex.test(signature)))) return false
-  }
-  const tokens = commands.flatMap(command => [...command.args, ...command.redirects])
-  if (argv.args.positive.length > 0) {
-    for (const pattern of argv.args.positive) {
-      if (!tokens.some(token => pattern.test(token))) return false
+  // Every field must hold for ONE simple command (or one of its nested
+  // candidates). Stitching command A's command word to command B's token
+  // (`curl x; echo evil`) must not satisfy a rule written for `curl evil`.
+  return commands.some((command) => {
+    if (argv.command.length > 0
+      && !argv.command.some(regex => regex.test(command.command) || regex.test(shellCommandBasename(command.command)))) return false
+    if (argv.pipeline.length > 0 && !argv.pipeline.some(regex => regex.test(command.pipeline))) return false
+    const tokens = [...command.args, ...command.redirects]
+    if (argv.args.positive.length > 0) {
+      for (const pattern of argv.args.positive) {
+        if (!tokens.some(token => pattern.test(token))) return false
+      }
     }
-  }
-  if (argv.args.negative.length > 0 && tokens.some(token => argv.args.negative.some(regex => regex.test(token)))) return false
-  if (argv.anyArg.positive.length > 0 && !tokens.some(token => argv.anyArg.positive.some(regex => regex.test(token)))) return false
-  if (argv.anyArg.negative.length > 0 && tokens.some(token => argv.anyArg.negative.some(regex => regex.test(token)))) return false
-  return true
+    if (argv.args.negative.length > 0 && tokens.some(token => argv.args.negative.some(regex => regex.test(token)))) return false
+    if (argv.anyArg.positive.length > 0 && !tokens.some(token => argv.anyArg.positive.some(regex => regex.test(token)))) return false
+    if (argv.anyArg.negative.length > 0 && tokens.some(token => argv.anyArg.negative.some(regex => regex.test(token)))) return false
+    return true
+  })
 }
 
 /** The final path component of a command word (Windows separators accepted). */
@@ -833,9 +836,11 @@ function normalizeShellPathToken(token: string): string {
 /**
  * Add canonical short-option tokens for long/separate spellings the
  * built-in rules match literally: `rm --recursive --force` and `rm -r -f`
- * both contribute `-rf`; `chmod --recursive` / `chown --recursive`
- * contribute `-R`. The original tokens are kept so no existing rule (or
- * user rule matching the long form) loses its match.
+ * both contribute `-rf`; `chmod` / `chown` contribute `-R` for
+ * `--recursive` OR a short-option cluster carrying `R` (e.g. `-Rv`), and
+ * `chmod` also contributes the leading-zero-stripped mode for an octal mode
+ * (`0777` → `777`). The original tokens are kept so no existing rule (or
+ * user rule matching the long/cluster form) loses its match.
  */
 function canonicalShellArgs(command: string, args: readonly string[]): string[] {
   const head = shellCommandBasename(command)
@@ -852,7 +857,18 @@ function canonicalShellArgs(command: string, args: readonly string[]): string[] 
     }
     return recursive && force ? [...args, '-rf'] : [...args]
   }
-  if ((head === 'chmod' || head === 'chown') && args.includes('--recursive')) return [...args, '-R']
+  if (head === 'chmod' || head === 'chown') {
+    const extra: string[] = []
+    const recursive = args.includes('--recursive')
+      || args.some(token => /^-[A-Za-z]+$/.test(token) && token.includes('R'))
+    if (recursive && !args.includes('-R')) extra.push('-R')
+    if (head === 'chmod') {
+      for (const token of args) {
+        if (/^0[0-7]{3}$/.test(token)) extra.push(token.slice(1))
+      }
+    }
+    return extra.length > 0 ? [...args, ...extra] : [...args]
+  }
   return [...args]
 }
 
@@ -1302,6 +1318,13 @@ export interface NetworkTarget {
   readonly port: number | undefined
   /** Literal IP when `host` is one; the proxy appends resolved addresses here. */
   readonly ips: readonly string[]
+  /**
+   * True for a CONNECT tunnel, whose inner protocol scheme is not observable
+   * at the proxy. Scheme-scoped rules are handled conservatively by the proxy
+   * decision (deny/ask may match; allow may not rely on the scheme), and the
+   * scheme dimension is not matched as a known fact.
+   */
+  readonly tunnel?: boolean
 }
 
 /** One regex the command-scan extracts URL substrings with (embedded URLs in shell command text). */
@@ -1590,7 +1613,7 @@ export function targetMatchesNetwork(target: NetworkTarget, network: CompiledNet
     const port = target.port
     if (port === undefined || !network.ports.some(range => port >= range.min && port <= range.max)) return false
   }
-  if (network.schemes.length > 0) {
+  if (network.schemes.length > 0 && target.tunnel !== true) {
     if (target.scheme === undefined || !network.schemes.includes(target.scheme)) return false
   }
   return true

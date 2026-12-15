@@ -111,6 +111,11 @@ export function decideNetworkTarget(chains: readonly NetworkChain[], target: Net
       if (rule.network === undefined) continue
       if (!matchToolsProxy(rule)) continue
       if (rule.when !== undefined && !matchWhen(rule, context)) continue
+      // A CONNECT tunnel's inner scheme is unknown. Scheme-scoped rules can't
+      // prove the tunnel carries that scheme, so they may deny/ask (fail
+      // closed) but must never ALLOW it: that would let an https-only allow
+      // rule admit plaintext HTTP tunneled through CONNECT.
+      if (target.tunnel === true && rule.action === 'allow' && rule.network.schemes.length > 0) continue
       if (!targetMatchesNetwork(target, rule.network)) continue
       return {
         action: rule.action,

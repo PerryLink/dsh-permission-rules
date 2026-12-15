@@ -52,7 +52,7 @@ rules:        # 规则列表，按书写顺序求值；可以省略或为空
 | `domains` | 域名模式，小写化并去掉末尾点。无通配符的模式包含子域——`example.com` 同时命中 `api.example.com`；`*.example.com` 只匹配子域；`*`/`**` 按普通 glob 编译。任一模式命中目标主机即满足该维度。 |
 | `ips` | 精确 IPv4/IPv6 字面量、glob（`10.0.*.*`）或 IPv4 CIDR（`10.0.0.0/8`）。URL 中的字面量 IP 始终是候选；代理额外解析主机名并测试其地址，随后**按裁决到的地址建连**（不做二次解析，DNS rebinding 无法把连接改到未获批的地址；多地址主机按裁决顺序回退），而 `tools/pre-execute` 只匹配字面量 IP（热路径不做 DNS）。IPv4 映射的 IPv6 字面量（`::ffff:169.254.169.254`、`::ffff:a9fe:a9fe`、`0:0:0:0:0:ffff:a9fe:a9fe`）归一化为其 IPv4 点分形式参与匹配，规则写成映射形式时同样覆盖普通 IPv4 写法。配置 `network.upstreamProxy` 后，链式请求的 DNS 由上游解析，因此 `ips` 作用域的裁决有意不链式，仍按裁决到的地址建连。任一命中即满足。 |
 | `ports` | `*`、单端口（`443`）或闭区间（`8000-9000`）；接受数值型 YAML 端口。按有效端口求值（URL 端口，否则按 scheme 取 80/443）。任一命中即满足。 |
-| `schemes` | `http` 和/或 `https`；目标 scheme 必须是其中之一。 |
+| `schemes` | `http` 和/或 `https`；目标 scheme 必须是其中之一。对 CONNECT 隧道，隧道内协议 scheme 不可观测：scheme 限定的 `deny`/`ask` 规则保守命中（fail-closed），而 scheme 限定的 `allow` 规则不能单独放行隧道（需同时列出 `http` 与 `https`，或改用域名/端口允许）。 |
 
 网络块必须至少命名四个字段之一。用工具作用域限定网络规则：`tools: [bash, pwsh]`（shell 流量）、`tools: [web_fetch, web_search]`（web 工具），或留空 `tools` 同时覆盖两者。决定未列出目标的三档策略模式（`deny-all` / `whitelist` / `allow-all`，以及映射到沙箱预设的 `auto` 模式）是插件配置而非规则语法——见 README「Network policy」一节。
 

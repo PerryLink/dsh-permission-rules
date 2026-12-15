@@ -369,6 +369,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Security and correctness fixes from the 2026-12-14 audit: per-command argv and CONNECT scheme checks, env split-string handling, chmod canonicalization, peer ranges and docs aligned; includes remote plugin-record and proxy URL scanning fixes for DSH 0.3.x.
+
+## [0.8.16] - 2026-12-15
 ## [0.8.15] - 2026-12-13
 
 ### Added

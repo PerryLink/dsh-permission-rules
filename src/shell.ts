@@ -272,7 +272,9 @@ export function decomposeShellCommand(text: string): ShellDecomposition {
  * real command: `sh|bash|zsh|dash -c <payload>` is decomposed recursively,
  * and a prefix wrapper (`sudo`, `doas`, `env`, `nohup`, `nice`, `ionice`,
  * `time`, `command`, `builtin`, `exec`, `timeout`, `xargs`) contributes
- * both its own candidate and the wrapped command's candidate. Every
+ * both its own candidate and the wrapped command's candidate. `env -S` /
+ * `--split-string` payloads are expanded as nested command text too, so the
+ * split-string form cannot hide the command behind a wrapper. Every
  * candidate carries the wrapper-stripped pipeline signature of its level,
  * so a pipeline rule (`curl|sh`) still fires when a wrapper sits in the
  * chain. Expansion is purely lexical and best-effort: `eval`, command
@@ -323,6 +325,11 @@ function visitCommand(
     if (payload !== undefined && payload.trim().length > 0 && depth < maxDepth) {
       expandLevel(payload, depth + 1, maxDepth, out)
     }
+    if (depth < maxDepth) {
+      for (const splitPayload of envSplitPayloads(currentCommand, currentArgs)) {
+        if (splitPayload.trim().length > 0) expandLevel(splitPayload, depth + 1, maxDepth, out)
+      }
+    }
     if (wrapped >= MAX_WRAPPER_CHAIN) return
     const inner = unwrapPrefix(currentCommand, currentArgs)
     if (inner === undefined) return
@@ -332,6 +339,54 @@ function visitCommand(
     // they stay on the outer candidate and are not duplicated downward.
     currentRedirects = []
   }
+}
+
+/**
+ * The command text an `env -S` / `env --split-string` option hands to env's
+ * own tokenizer. GNU env splits this value into argv (with quote/escape
+ * handling) and executes the result; treating it as opaque would hide the
+ * real command from every `argv` rule. Both the separate form (`-S '...'`,
+ * `--split-string '...'`), clustered short flags containing `S`, and the
+ * attached forms (`--split-string=...`, `-S...`) are covered.
+ * @param command - the candidate command word.
+ * @param args - its argument tokens.
+ * @returns every split-string payload, in argument order.
+ */
+function envSplitPayloads(command: string, args: readonly string[]): string[] {
+  if (commandBasename(command) !== 'env') return []
+  const payloads: string[] = []
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index] as string
+    if (token === '--') break
+    if (token === '-S' || token === '--split-string') {
+      const next = args[index + 1]
+      if (typeof next === 'string') {
+        payloads.push(next)
+        index += 1
+      }
+      continue
+    }
+    if (token.startsWith('--split-string=')) {
+      payloads.push(token.slice('--split-string='.length))
+      continue
+    }
+    if (token.startsWith('-') && !token.startsWith('--') && token.length > 1) {
+      const flags = token.slice(1)
+      const sIndex = flags.indexOf('S')
+      if (sIndex < 0) continue
+      const attached = flags.slice(sIndex + 1)
+      if (attached.length > 0) {
+        payloads.push(attached)
+      } else {
+        const next = args[index + 1]
+        if (typeof next === 'string') {
+          payloads.push(next)
+          index += 1
+        }
+      }
+    }
+  }
+  return payloads
 }
 
 /** The final path component of a command word (Windows separators accepted). */

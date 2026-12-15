@@ -257,6 +257,16 @@ describe('proxy-layer decisions over rule chains', () => {
     expect(isLoopbackTarget(target('http://128.0.0.1'))).toBe(false)
     expect(isLoopbackTarget(target('http://example.com'))).toBe(false)
   })
+
+  it('treats a CONNECT tunnel scheme as unverified: scheme-scoped deny applies, scheme-scoped allow does not', () => {
+    const denyHttp = 'rules:\n  - match: { network: { domains: [blocked.example], schemes: [http] } }\n    action: deny\n    reason: no plaintext\n'
+    const allowHttps = 'rules:\n  - match: { tools: [bash], network: { domains: [allowed.example], schemes: [https] } }\n    action: allow\n    reason: tls only\n'
+    const tunnelBlocked: NetworkTarget = { ...target('https://blocked.example'), tunnel: true }
+    const tunnelAllowed: NetworkTarget = { ...target('https://allowed.example'), tunnel: true }
+    expect(decideNetworkTarget(chains(denyHttp), tunnelBlocked, { mode: 'allow-all', unlisted: 'ask', loopback: 'allow' }).action).toBe('deny')
+    // An https-only allow cannot prove the tunnel carries https, so it fails closed.
+    expect(decideNetworkTarget(chains(allowHttps), tunnelAllowed, { mode: 'deny-all', unlisted: 'ask', loopback: 'allow' })).toMatchObject({ action: 'deny', matched: false })
+  })
 })
 
 /** Parse one URL into a {@link NetworkTarget} for the assertions above. */

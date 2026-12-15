@@ -579,7 +579,7 @@ function connectTarget(authority: string): NetworkTarget | undefined {
   const host = authority.slice(0, colon).replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '')
   const port = Number(authority.slice(colon + 1))
   if (host.length === 0 || !Number.isInteger(port) || port < 1 || port > 65535) return undefined
-  return { scheme: 'https', host, port, ips: isIpLiteral(host) ? [host] : [] }
+  return { scheme: 'https', host, port, ips: isIpLiteral(host) ? [host] : [], tunnel: true }
 }
 
 /**

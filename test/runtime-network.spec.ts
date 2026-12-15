@@ -289,6 +289,42 @@ describe('session-less host-level connections (issue #18)', () => {
     }
   })
 
+  it('judges a proxied connection only by the attributed workspace chain, never by another loaded workspace allow', async () => {
+    const upstream = await origin()
+    const allowWorkspace = tempWorkspace('cross-ws-allow')
+    const denyWorkspace = tempWorkspace('cross-ws-deny')
+    writeRules(allowWorkspace, `rules:
+  - action: allow
+    reason: leaked allow from another workspace
+    match:
+      network:
+        ips: [127.0.0.1]
+        ports: [${upstream.port}]
+`)
+    const harness = await mountHarness({
+      network: { enabled: true, injectEnv: false, mode: 'deny-all', loopback: 'policy' },
+    }, {})
+    try {
+      const runtime = runtimeOf(harness)
+      const port = runtime.networkSnapshot().proxyPort
+      // Load the permissive workspace chain (the old implementation pooled
+      // every cached workspace chain and let this allow rule win).
+      runtime.rulesFor(allowWorkspace)
+      const session = createLiveSession(harness.ctx, SessionId('cross-ws-deny-session'), { meta: { cwd: denyWorkspace } })
+      await dispatchPreExecute(harness.ctx, makeExec({
+        name: 'bash',
+        arguments: { command: 'sleep 5' },
+        agent: makeAgent(session),
+      }))
+      const result = await proxyGet(port, `http://127.0.0.1:${upstream.port}/catalog.json`)
+      expect(result.status).toBe(403)
+    } finally {
+      await upstream.close()
+      removeWorkspace(allowWorkspace)
+      removeWorkspace(denyWorkspace)
+    }
+  })
+
   it('re-reads the configured chain after an explicit reload, so a corrected rule needs no restart', async () => {
     const upstream = await origin()
     const rulesDir = tempWorkspace('sessionless-reload')
@@ -758,14 +794,14 @@ describe('settings-page allow-host action (issue #19 item 3)', () => {
     }
   })
 
-  it('reports the REAL outcome when a nearer chain still blocks, and adds no duplicate rule', async () => {
+  it('judges the allow action on the attributed workspace chain, ignoring an unrelated loaded workspace deny', async () => {
     const upstream = await origin()
     const nearer = tempWorkspace('allow-host-nearer')
     const target = tempWorkspace('allow-host-target')
-    writeRules(nearer, denyRule(HOST, 'nearer chain denies'))
+    writeRules(nearer, denyRule(HOST, 'unrelated chain denies'))
     const targetFile = join(target, '.dsh', 'rules.yaml')
     writeRules(target, denyRule(HOST, 'target chain denies'))
-    // `nearer` is loaded first, so it outranks `target` in the proxy's chain order.
+    // `nearer` is loaded first; it must NOT judge a connection attributed to `target`.
     const harness = await mountPolicy({}, nearer)
     const runtime = runtimeOf(harness)
     const port = runtime.networkSnapshot().proxyPort
@@ -783,19 +819,18 @@ describe('settings-page allow-host action (issue #19 item 3)', () => {
       expect(allowHostWorkspaces(snapshot.sources)).toEqual(expect.arrayContaining([nearer, target]))
 
       const result = remoteOf(harness).allowHost({ host: HOST, scheme: 'http', port: upstream.port, cwd: target })
-      expect(result).toMatchObject({ ok: true, outcome: 'deny', alreadyAllowed: false })
+      expect(result).toMatchObject({ ok: true, outcome: 'allow', alreadyAllowed: false })
       expect(result.path).toBe(targetFile)
-      // The write itself succeeded — the honest outcome, and the honest notice.
       const written = readFileSync(targetFile, 'utf8')
       expect(parseRulesDocument(written).rules[0]?.action).toBe('allow')
-      expect(allowHostNotice(result)).toMatchObject({ ok: false, key: 'allowHostStillBlocked', vars: { outcome: 'deny' } })
-      expect((await proxyGet(port, url)).status).toBe(403)
+      expect(allowHostNotice(result)).toMatchObject({ ok: true, key: 'allowHostSaved' })
+      // The allow rule judged by the attributed workspace actually unblocks it.
+      expect((await proxyGet(port, url)).status).toBe(200)
 
-      // Clicking again writes nothing: the file already leads with this exact rule.
+      // Clicking again writes nothing: the action sees the target is already allowed.
       const again = remoteOf(harness).allowHost({ host: HOST, scheme: 'http', port: upstream.port, cwd: target })
-      expect(again).toMatchObject({ ok: true, alreadyAllowed: true, outcome: 'deny' })
+      expect(again).toMatchObject({ ok: true, alreadyAllowed: true, outcome: 'allow', path: null })
       expect(readFileSync(targetFile, 'utf8')).toBe(written)
-      expect(allowHostNotice(again)).toMatchObject({ ok: false, key: 'allowHostStillBlocked' })
     } finally {
       await upstream.close()
       removeWorkspace(nearer)

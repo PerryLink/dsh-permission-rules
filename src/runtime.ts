@@ -757,30 +757,48 @@ export class PermissionRulesRuntime {
 
   /**
    * The proxy-layer decision for one connection target: first-match
-   * network rules across every loaded workspace chain (insertion order),
-   * then the mode default. Shell subprocess traffic counts as `bash`/
+   * network rules from ONE chain — the attributed session's workspace when
+   * the connection can be traced to an in-flight shell call (or the caller
+   * supplies `cwd`), otherwise the configured host chain — then the mode
+   * default. Rules from unrelated, merely cached workspaces never
+   * participate: a permissive allow in workspace A must not authorize
+   * traffic from workspace B. Shell subprocess traffic counts as `bash`/
    * `pwsh` tool candidates; loopback handling follows config.
+   *
+   * @param target - the adjudicated target.
+   * @param cwd - explicit workspace for a settings-page action (a string),
+   *   an explicit session-less host-level ask (`null`), or undefined to use
+   *   the current proxy attribution.
    */
-  private decideProxyTarget(target: NetworkTarget): NetworkDecision {
+  private decideProxyTarget(target: NetworkTarget, cwd?: string | null): NetworkDecision {
     const { mode } = this.resolveNetworkMode()
-    return decideNetworkTarget(this.proxyChains(), target, {
+    return decideNetworkTarget(this.proxyChains(cwd), target, {
       mode,
       unlisted: this.config.network.unlisted,
       loopback: this.config.network.loopback,
     })
   }
 
-  /** The loaded rule chains in cache order, nearest workspace first. */
-  private proxyChains(): NetworkChain[] {
-    const chains: NetworkChain[] = []
-    for (const loaded of this.byCwd.values()) {
-      chains.push({ ruleset: loaded.compiled, sources: loaded.sources })
+  /**
+   * Resolve the SINGLE chain that judges one proxy connection. A connection
+   * attributed to a live shell execution is judged only by that session
+   * workspace's chain; an unattributed (host/plugin-level) connection uses
+   * the configured host chain. If the attributed workspace's chain cannot be
+   * loaded, the returning list is empty so the mode default (fail-closed)
+   * applies rather than borrowing another workspace's rules.
+   */
+  private proxyChains(cwd?: string | null): NetworkChain[] {
+    const effective = cwd === null
+      ? undefined
+      : cwd ?? this.proxyAttribution()?.agent?.session.header.cwd
+    if (effective !== undefined && effective !== '') {
+      const key = this.cacheKey(effective)
+      const loaded = this.byCwd.get(key)
+      if (loaded === undefined) return []
+      return [{ ruleset: loaded.compiled, sources: loaded.sources }]
     }
-    if (chains.length === 0) {
-      const host = this.hostChain()
-      if (host !== undefined) chains.push(host)
-    }
-    return chains
+    const host = this.hostChain()
+    return host === undefined ? [] : [host]
   }
 
   /**
@@ -792,12 +810,12 @@ export class PermissionRulesRuntime {
    * to be judged against an empty chain and therefore always hit the mode
    * default, so a target an already-configured allow rule permits stayed
    * blocked until some session had run a tool call (issue #18). The chain is
-   * kept OUT of `byCwd` on purpose: it must never outrank a session workspace
-   * chain, and it stops being consulted as soon as one is loaded (a host-level
-   * connection is then judged exactly as before, against the loaded workspace
-   * chains). It is not watched either: the session-less window is the boot
-   * window, and the first tool call of any session takes over with the normal
-   * per-workspace chain, which is watched. An EXPLICIT reload still drops this
+   * kept OUT of `byCwd` on purpose: it never serves a connection that is
+   * attributed to a session (that connection is judged by its own workspace
+   * chain), and only judges unattributed host/plugin-level traffic. It is not
+   * watched either: the session-less window is the boot window, and the first
+   * tool call of any session takes over with the normal per-workspace chain,
+   * which is watched. An EXPLICIT reload still drops this
    * cache ({@link invalidateHostChain}) — `/rules reload`, the settings-page
    * reload and a settings save all reach it — because during the boot window a
    * corrected rule otherwise had no effect short of restarting the process.
@@ -1292,7 +1310,7 @@ export class PermissionRulesRuntime {
       return fail(`refusing to allow ${JSON.stringify(request.host)}: not a host name or IP literal`)
     }
     const target: NetworkTarget = { scheme: request.scheme ?? undefined, host, port: request.port ?? undefined, ips: [] }
-    if (this.decideProxyTarget(target).action === 'allow') {
+    if (this.decideProxyTarget(target, request.cwd).action === 'allow') {
       return { ok: true, path: null, created: false, reloaded: 0, outcome: 'allow', alreadyAllowed: true, error: null }
     }
     let path: string
@@ -1328,7 +1346,7 @@ export class PermissionRulesRuntime {
     if (!edit.inserted) {
       // The file already leads with this exact allow rule: first-match
       // semantics make a second copy a no-op, so the file stays untouched.
-      return { ok: true, path, created: false, reloaded: 0, outcome: this.decideProxyTarget(target).action, alreadyAllowed: true, error: null }
+      return { ok: true, path, created: false, reloaded: 0, outcome: this.decideProxyTarget(target, request.cwd).action, alreadyAllowed: true, error: null }
     }
     const hadHostChain = this.hostLoaded !== undefined
     const saved = this.saveRuleFile(path, edit.text)
@@ -1338,7 +1356,7 @@ export class PermissionRulesRuntime {
       path,
       created: !existed,
       reloaded: (saved.reloaded ?? 0) + (hadHostChain ? 1 : 0),
-      outcome: this.decideProxyTarget(target).action,
+      outcome: this.decideProxyTarget(target, request.cwd).action,
       alreadyAllowed: false,
       error: null,
     }
