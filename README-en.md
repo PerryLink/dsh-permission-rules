@@ -6,7 +6,7 @@
 
 # dsh-permission-rules
 
-Current version `0.8.16`.
+Current version `0.8.17`.
 
 **Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.**
 

@@ -1,4 +1,4 @@
-## Unreleased
+## v0.8.17 - 2026-12-15
 
 ### Fixed
 
@@ -366,14 +366,6 @@
 - Compatibility: declare DeepSeek Harness 0.2.3-alpha.1 support (>=0.2.3-0 <0.3.0-0 in engines.dsh and every @deepseek-ai/dsh-* peer range) and refresh README verification stamps.
 
 
-
-## [Unreleased]
-
-### Fixed
-
-- Security and correctness fixes from the 2026-12-14 audit: per-command argv and CONNECT scheme checks, env split-string handling, chmod canonicalization, peer ranges and docs aligned; includes remote plugin-record and proxy URL scanning fixes for DSH 0.3.x.
-
-## [0.8.16] - 2026-12-15
 ## [0.8.15] - 2026-12-13
 
 ### Added
