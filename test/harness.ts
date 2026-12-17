@@ -1,6 +1,6 @@
 /**
  * Shared test harness: real Cordis Context + real Session/Commands/
- * SessionProjectionRegistry/ApprovalService from the pinned `0.3.0-rc.2` dev
+ * SessionProjectionRegistry/ApprovalService from the pinned `0.3.0-rc.3` dev
  * peers, scripted subagent/tools mocks for the dsh-auto-review integration,
  * and a minimal fake Agent.
  * @module dsh-permission-rules/test/harness
@@ -225,7 +225,7 @@ export async function mountHarness(
   // libuv assertion (src\win\fs-event.c) on Windows + Node 24 when the
   // dirs are removed mid-test, crashing the coverage worker.
   // Historical specs assert the legacy `permissionRules/*` event names. On
-  // 0.3.0-rc.2 the production sink is the plugin-record API, so the fixture
+  // 0.3.0-rc.2+ hosts the production sink is the plugin-record API, so the fixture
   // spies the runtime's appender to keep those specs on the legacy shape;
   // plugin-record.spec opts back in with `auditFormat: 'plugin'`.
   // Most historical specs exercise project allow rules. The package default

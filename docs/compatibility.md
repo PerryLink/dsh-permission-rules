@@ -9,7 +9,7 @@ This file keeps no separate version matrix of its own.
 - `engines.node`: `^24.22.3 || >=26.13.1`
 - `peerDependencies` for DSH packages (grouped by identical range):
   - `>=0.1.2-rc.1 <0.2.0 || >=0.1.5-alpha.1 <0.2.0 || >=0.1.6-0 <0.2.0 || >=0.1.7-0 <0.2.0 || >=0.2.0-0 <0.4.0-0 || >=0.2.1-0 <0.4.0-0 || >=0.2.2-0 <0.4.0-0 || >=0.2.3-0 <0.4.0-0 || >=0.3.0-0 <0.4.0-0` — `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`, `@deepseek-ai/dsh-client-ui-settings`, `@deepseek-ai/dsh-commands`, `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-tools`, `@deepseek-ai/dsh-typert-protocol`
-- Other peers (not DSH releases): `@deepseek-ai/cordis` `^4.0.5-alpha.1 || ~4.2.0-alpha.3`, `@deepseek-ai/schemastery` `^3.18.5-alpha.1 || ~3.20.0-alpha.3`, `react` `^18.2.0`
+- Other peers (not DSH releases): `@deepseek-ai/cordis` `^4.0.5-alpha.1 || ~4.2.0-alpha.3`, `@deepseek-ai/schemastery` `^3.18.5-alpha.1 || ~3.20.0-alpha.3`, `react` `^19.3.1`
 
 ## Client / host shape
 
@@ -32,7 +32,7 @@ This file keeps no separate version matrix of its own.
 - Manifest declarations only: no DSH release was installed, upgraded or downgraded
   and run against this plugin in this pass.
 - The compat workflow probes three npm lines (`0.2.2-rc.5`, `0.2.3-alpha.4`,
-  and `0.3.0-rc.2`), not every release admitted by the declared ranges.
+  and `0.3.0-rc.3`), not every release admitted by the declared ranges.
 - The browser client was not exercised in a live host here.
 - Session audit on 0.3.x uses the host's experimental plugin-record append; the
   independent JSONL ledger is the stable fallback, and `permissionRules/network`
