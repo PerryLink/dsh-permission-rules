@@ -1,3 +1,10 @@
+## v0.9.1 - 2026-12-17
+
+### Changed
+
+- Align the compatibility baseline with DeepSeek Harness 0.3.0-rc.3 (Cordis 4.2.1): refresh devDependencies, lockfile, compat matrix, version-sync docs and compatibility metadata.
+- Move the React peer to `^19.3.1` and dev React/ReactDOM to `19.3.1` (`@types/react` `19.3.0`) to match the rc.3 client runtime.
+
 ## v0.9.0 - 2026-12-15
 
 ### Breaking changes
