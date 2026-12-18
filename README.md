@@ -6,7 +6,7 @@
 
 # dsh-permission-rules
 
-当前版本 `0.9.1`。
+当前版本 `0.10.0`。
 
 **把工具调用的裁决权拿回自己手里——每一条 allow / deny / ask 都写在 YAML 里，确定、即时、可审计。**
 
@@ -118,6 +118,7 @@ dsh plugin --profile <name> add dsh-permission-rules
 - **策略权限** —— 项目本地 `allow` 规则默认被忽略（`projectRules: restrict-only`）；把工作区列入 `trustedProjectRoots` 或设 `projectRules: trusted` 来信任它。指向已知规则文件、状态文件或审计账本的工具调用会被单调 guard 拒绝；`protectPolicyFiles: false` 是显式退出开关。
 - **分层规则文件** —— 可选 `searchUp` 从会话 cwd 到文件系统根合并每个 `.dsh/rules.yaml`，就近优先。
 - **试运行上线** —— `enforce: false` 审计策略*会*做什么，同时放行每个调用。
+- **逐工具调用配额** —— 可选 `quotas` 限制会话（或滑动窗口）内对匹配工具（如 `mcp__*`）的策略放行调用次数；超限调用被拒并给出可读原因，同时纳入审计。状态仅在内存中，不作为安全边界（见「逐工具调用配额」）。
 - **热重载** —— Chokidar 监听带去抖；文件级损坏的编辑保留旧规则、绝不崩溃，单条规则错误只禁用该条。在 WSL 主机上（或规则文件位于 `/mnt/<盘符>` 下时）监听切换为轮询，因为该处的原生变更事件不可靠。
 - **失败大声、爆炸半径受限** —— 非法 YAML 等文件级错误按 `badFilePolicy` 处理；单条规则的坏 glob/正则、未知字段/action 只禁用该条，并在启动提示与 `/rules` 中标红，其余规则照常生效（issue #49）。
 
@@ -126,7 +127,7 @@ dsh plugin --profile <name> add dsh-permission-rules
 | 表面 | 类型 | 说明 |
 |---|---|---|
 | `tools/pre-execute` | listener | 首个匹配的 allow/deny/ask 规则 + 网络 URL 候选抽取 |
-| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `quotas` · `network` · `decisions [n]` · `test <tool> <json>` |
 | session audit row | event | 仅日志审计；0.3.x 上是 `plugin:dsh-permission-rules/decision`，更早的 marker-aware 宿主上是 `permissionRules/decision` |
 | `permissionRules/network` | event | 被拒连接的代理层审计 |
 | HTTP/CONNECT proxy | service | 治理 shell 子进程流量的内置本地代理 |
@@ -140,7 +141,8 @@ dsh plugin --profile <name> add dsh-permission-rules
 /rules grants                 list granted ask rules and active ask rules
 /rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
 /rules revoke <rule-id>       withdraw a session grant
-/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
+/rules doctor                 report guard, audit, trust, quota, network mode and known coverage gaps
+/rules quotas                 show configured per-tool call quotas and this session's usage
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
@@ -259,12 +261,32 @@ Codex 风格的**进程级网络策略**：shell 子进程流量经内置本地 
 | `trustedProjectRoots` | *(none)* | 即使处于 restrict-only，也信任其项目本地规则文件的工作区根 |
 | `defaultAction` | `allow` | 无规则命中时的动作：`allow` / `deny` / `ask` |
 | `onMissingPolicy` | `allow` | 没有任何用户规则文件时的动作（随附基线不计数） |
+| `quotas` | `[]` | 可选的逐工具调用配额：`id`、`tools`（glob）、`agents`（可选选择器）、`maxCalls`、`windowMs`（`0` = 会话生命周期）。首个匹配的配额生效；对策略放行的调用计数；仅内存，不作为安全边界（见「逐工具调用配额」） |
 | `auditLedgerPath` | *(none)* | 与决策和网络拦截镜像的 append-only JSONL 审计账本 |
 | `defaultProfile` | *(none)* | 未保存 `/rules profile` 选择时使用的会话配置档 |
 | `statePath` | `$DSH_HOME/permission-rules/state.json` | 会话级配置档与授权的持久状态 |
 | `builtin.immutable` | `true` | 在用户规则前先评估随附基线；项目/代理的 allow 不能覆盖它 |
 
 </details>
+
+### 逐工具调用配额
+
+可选、默认关闭的工具调用准入限制，配置在插件配置中（不在规则文件里）：
+
+```yaml
+quotas:
+  - id: mcp-burst
+    tools: ["mcp__*"]        # 工具名 glob，语义同 match.tools
+    agents: ["main"]         # 可选 agent 身份选择器；缺省/空 = 所有调用方
+    maxCalls: 20
+    windowMs: 60000          # 0/缺省 = 会话生命周期；>0 = 滑动窗口
+```
+
+- **首个** `tools` 与 `agents` 都匹配的配额生效（与规则一样是先匹配先赢）。当规则层本来会放行调用（`allow` 或 `ask`）时才会计数；既有的硬拒绝（规则 `deny`、策略文件保护、网络守卫）在配额门前就已返回，永不计数。ask 授权满足 `ask` 规则，但不能绕过配额。
+- 配额耗尽时调用被拒，理由为可读的 `[quota: denied]` 文本（含配额 id、用量与窗口）。审计行带可选字段 `quotaId`、`quotaUsage`、`quotaMaxCalls`、`quotaWindowMs` 与 `quotaExceeded: true`；`auditLedgerPath` 同步写入同一行。
+- 配额状态**仅在内存中**，按会话分桶（无会话的调用共用一个宿主桶），重启即清零。它是预算/滥用控制门，不是安全边界：重启或更早的 `tools/pre-execute` 监听器认领调用都能绕过。
+- 在 `enforce: false`（试运行）下，放行的调用仍消耗配额；超限调用记录为 would-be 拒绝（`dryRun: true`、`quotaExceeded: true`），同时仍委托给下游。
+- `quotas` 默认 `[]`（不改变既有行为）。在 `0.1.7-alpha` 宿主上该列表可实时编辑，下一次裁决即读取新值。格式错误的条目（缺失或重复 `id`、空 `tools`、非正 `maxCalls`、负 `windowMs`、非法 glob）会让配置响亮失败。`/rules quotas` 显示每个配额及本会话用量；`/rules doctor` 含 `quota=...` 行。
 
 ## FAQ
 

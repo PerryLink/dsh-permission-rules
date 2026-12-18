@@ -113,6 +113,7 @@ Cada acerto **e** cada passagem direta é auditado como evento de sessão `permi
 - **Linha de base de alto risco embutida** — um conjunto deny/ask incluído (comandos destrutivos, escalada de privilégios, baixar e executar, caminhos sensíveis) ativado por padrão e **imutável**: é avaliado antes das regras do usuário, então um arquivo de projeto ou um agente não pode sobrepor um deny/ask embutido. Use `builtin.enabled: false` para removê-lo ou `builtin.immutable: false` para o ordenamento histórico.
 - **Arquivos de regras hierárquicos** — `searchUp` opcional mescla cada `.dsh/rules.yaml` do cwd da sessão até a raiz do sistema de arquivos, o mais próximo primeiro.
 - **Implantação em simulação** — `enforce: false` audita o que a política *faria* enquanto deixa cada chamada passar.
+- **Cotas por chamada de ferramenta** — a opção `quotas` limita quantas chamadas admitidas pela política uma sessão (ou uma janela deslizante) pode fazer a ferramentas correspondentes, p. ex. `mcp__*`; chamadas acima do limite são negadas com um motivo legível e auditadas. O estado fica apenas em memória e não é uma fronteira de segurança (ver "Cotas por chamada de ferramenta").
 - **Recarga a quente** — watch do Chokidar com debounce; uma edição quebrada no nível do arquivo mantém as regras anteriores e nunca derruba o processo, enquanto uma única regra inválida desativa apenas a si mesma. Em um host WSL, ou para um arquivo em `/mnt/<unidade>`, o watch passa a polling porque os eventos nativos não são confiáveis ali.
 - **Ruidosa, mas limitada** — erros de arquivo (YAML inválido e afins) seguem `badFilePolicy`; uma regra inválida (glob/regex ruim, campo/ação desconhecido) desativa apenas a si mesma e aparece na inicialização e em `/rules`, enquanto as demais continuam funcionando (issue #49).
 
@@ -121,7 +122,7 @@ Cada acerto **e** cada passagem direta é auditado como evento de sessão `permi
 | Superfície | Tipo | Notas |
 |---|---|---|
 | `tools/pre-execute` | listener | Regras allow/deny/ask de primeira correspondência + extração de URLs candidatas de rede |
-| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `quotas` · `network` · `decisions [n]` · `test <tool> <json>` |
 | `permissionRules/decision` | event | Auditoria somente-log de cada acerto e passagem direta |
 | `permissionRules/network` | event | Auditoria da camada proxy para conexões bloqueadas |
 | HTTP/CONNECT proxy | service | Proxy local embutido que governa o tráfego dos subprocessos de shell |
@@ -135,7 +136,8 @@ Cada acerto **e** cada passagem direta é auditado como evento de sessão `permi
 /rules grants                 list granted ask rules and active ask rules
 /rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
 /rules revoke <rule-id>       withdraw a session grant
-/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
+/rules doctor                 report guard, audit, trust, quota, network mode and known coverage gaps
+/rules quotas                 show configured per-tool call quotas and this session's usage
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
@@ -254,12 +256,32 @@ Chaves mais usadas:
 | `trustedProjectRoots` | *(nenhum)* | Raízes de trabalho cujos arquivos locais de regras são confiáveis |
 | `defaultAction` | `allow` | Ação para uma chamada sem regra correspondente: `allow` / `deny` / `ask` |
 | `onMissingPolicy` | `allow` | Ação quando não existe arquivo de regras do usuário (a linha de base fornecida não conta) |
+| `quotas` | `[]` | Cotas opcionais por chamada de ferramenta: `id`, `tools` (globs), `agents` (seletores opcionais), `maxCalls`, `windowMs` (`0` = vida da sessão). A primeira cota correspondente é aplicada; contam-se chamadas admitidas pela política; em memória, não é uma fronteira de segurança (ver "Cotas por chamada de ferramenta") |
 | `auditLedgerPath` | *(nenhum)* | Ledger JSONL append-only com decisões e bloqueios de rede |
 | `defaultProfile` | *(nenhum)* | Perfil de sessão quando não há seleção salva de `/rules profile` |
 | `statePath` | `$DSH_HOME/permission-rules/state.json` | Estado durável de perfis e concessões por sessão |
 | `builtin.immutable` | `true` | Avalia a linha de base fornecida antes das regras do usuário; allow de projeto/agente não pode substituí-la |
 
 </details>
+
+### Cotas por chamada de ferramenta
+
+Limites de admissão opcionais e desligados por padrão para chamadas de ferramenta, configurados na configuração do plugin (não no arquivo de regras):
+
+```yaml
+quotas:
+  - id: mcp-burst
+    tools: ["mcp__*"]        # globs de nome de ferramenta, mesma semântica de match.tools
+    agents: ["main"]         # seletores opcionais de identidade de agente; ausente/vazio = todos
+    maxCalls: 20
+    windowMs: 60000          # 0/ausente = vida da sessão; >0 = janela deslizante
+```
+
+- Aplica-se a **primeira** cota cujos `tools` e `agents` correspondam (primeira correspondência, como as regras). Uma chamada é contada quando a camada de regras a admitiria (`allow` ou `ask`); as negações duras existentes (regra `deny`, proteção de políticas, guardas de rede) são devolvidas antes da porta de cota e nunca são contadas. Concessões ask satisfazem uma regra `ask` mas não contornam a cota.
+- Quando uma cota se esgota, a chamada é negada com um motivo legível `[quota: denied]` que nomeia o id da cota, o uso e a janela. A linha de auditoria carrega os campos opcionais `quotaId`, `quotaUsage`, `quotaMaxCalls`, `quotaWindowMs` e `quotaExceeded: true`; `auditLedgerPath` reflete a mesma linha.
+- O estado das cotas fica **apenas em memória**, indexado por sessão (chamadas sem sessão compartilham um balde por host), e é limpo ao reiniciar. É uma porta de orçamento/controle de abuso, não uma fronteira de segurança: um reinício ou um listener anterior de `tools/pre-execute` que reivindique a chamada pode contorná-la.
+- Com `enforce: false` (simulação) chamadas admitidas ainda consomem cota e uma chamada acima do limite é registrada como negação hipotética (`dryRun: true`, `quotaExceeded: true`) enquanto ainda é delegada adiante.
+- `quotas` tem como padrão `[]` (sem mudança de comportamento). Em um host `0.1.7-alpha` a lista é editável ao vivo; a próxima decisão vê o novo valor. Entradas malformadas (id ausente/duplicado, `tools` vazio, `maxCalls` não positivo, `windowMs` negativo, glob inválido) fazem a configuração falhar ruidosamente. `/rules quotas` mostra cada cota e o uso desta sessão; `/rules doctor` inclui uma linha `quota=...`.
 
 ## FAQ
 

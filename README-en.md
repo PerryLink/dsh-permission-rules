@@ -6,7 +6,7 @@
 
 # dsh-permission-rules
 
-Current version `0.9.1`.
+Current version `0.10.0`.
 
 **Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.**
 
@@ -114,6 +114,7 @@ Every hit **and** every passthrough is audit-logged (log-only — nothing extra 
 - **Policy authority** — project-local `allow` rules are ignored by default (`projectRules: restrict-only`); list trusted workspaces in `trustedProjectRoots` or set `projectRules: trusted`. Tool calls targeting known rule files, the state file, or the audit ledger are refused by a monotonic guard. `protectPolicyFiles: false` is the explicit opt-out.
 - **Hierarchical rule files** — optional `searchUp` merges every `.dsh/rules.yaml` from the session cwd to the filesystem root, nearest first.
 - **Dry-run rollout** — `enforce: false` audits what the policy *would* do while passing every call through.
+- **Per-tool call quotas** — optional `quotas` cap how many policy-admitted calls a session (or a sliding window) may make to matching tools, e.g. `mcp__*`; over-limit calls are denied with a readable reason and audited. State is in memory only and is not a security boundary (see "Per-tool call quotas").
 - **Hot reload** — Chokidar watch with debounce; a file-level broken edit keeps the previous rules and never crashes, while a single bad rule only disables itself. On a WSL host, or for a rule file under `/mnt/<drive>`, the watch switches to polling because native change events are unreliable there.
 - **Loud, but bounded** — file-level errors (invalid YAML and friends) follow `badFilePolicy`; a single bad rule (bad glob/regex, unknown field/action) disables only itself and is surfaced at startup and in `/rules`, while every other rule keeps working (issue #49).
 
@@ -122,7 +123,7 @@ Every hit **and** every passthrough is audit-logged (log-only — nothing extra 
 | Surface | Kind | Notes |
 |---|---|---|
 | `tools/pre-execute` | listener | First-match allow/deny/ask rules + network URL-candidate extraction |
-| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `quotas` · `network` · `decisions [n]` · `test <tool> <json>` |
 | session audit row | event | Log-only audit; `plugin:dsh-permission-rules/decision` on 0.3.x, `permissionRules/decision` on older marker-aware hosts |
 | `permissionRules/network` | event | Proxy-layer audit for blocked connections |
 | HTTP/CONNECT proxy | service | Built-in local proxy governing shell subprocess traffic |
@@ -136,7 +137,8 @@ Every hit **and** every passthrough is audit-logged (log-only — nothing extra 
 /rules grants                 list granted ask rules and the active ask rules you can grant
 /rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
 /rules revoke <rule-id>       withdraw a session grant
-/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
+/rules doctor                 report guard, audit, trust, quota, network mode and known coverage gaps
+/rules quotas                 show configured per-tool call quotas and this session's usage
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
@@ -259,12 +261,32 @@ Most-used keys:
 | `trustedProjectRoots` | *(none)* | Workspace roots whose project-local rule files are trusted even under restrict-only |
 | `defaultAction` | `allow` | Action for a call no rule matched: `allow` / `deny` / `ask` |
 | `onMissingPolicy` | `allow` | Action when no user-authored rule file exists (the shipped baseline does not count) |
+| `quotas` | `[]` | Optional per-tool call quotas: `id`, `tools` (globs), `agents` (optional selectors), `maxCalls`, `windowMs` (`0` = session lifetime). First matching quota applies; counted on policy-admitted calls; in-memory, not a security boundary (see "Per-tool call quotas") |
 | `auditLedgerPath` | *(none)* | Append-only JSONL ledger mirrored with decisions and network blocks |
 | `defaultProfile` | *(none)* | Session profile used when no `/rules profile` choice is stored |
 | `statePath` | `$DSH_HOME/permission-rules/state.json` | Durable per-session profile and grant state |
 | `builtin.immutable` | `true` | Evaluate the shipped baseline before user rules; project/agent allow cannot override it |
 
 </details>
+
+### Per-tool call quotas
+
+Optional, default-off admission limits for tool calls, configured in plugin config (not in the rule file):
+
+```yaml
+quotas:
+  - id: mcp-burst
+    tools: ["mcp__*"]        # tool-name globs, same semantics as match.tools
+    agents: ["main"]         # optional agent-identity selectors; absent/empty = every caller
+    maxCalls: 20
+    windowMs: 60000          # 0/absent = session lifetime; >0 = sliding window
+```
+
+- The **first** quota whose `tools` and `agents` match applies (first-match, like rules). A call is counted when the rule layer would admit it (`allow` or `ask`); existing hard denials (rule `deny`, policy protection, network guards) are returned before the quota gate and are never counted. Ask grants satisfy an `ask` rule but do not bypass the quota.
+- When a quota is exhausted the call is denied with a readable `[quota: denied]` reason naming the quota id, usage, and window. The audit row carries optional `quotaId`, `quotaUsage`, `quotaMaxCalls`, `quotaWindowMs`, and `quotaExceeded: true`; `auditLedgerPath` mirrors the same row.
+- Quota state is **in memory only**, keyed by session (calls without a session share one per-host bucket), and is cleared on restart. It is a budget/abuse-control gate, not a security boundary: a restart or an earlier `tools/pre-execute` listener that claims the call can bypass it.
+- Under `enforce: false` (dry-run) admitted calls still consume quota and an over-limit call is recorded as a would-be denial (`dryRun: true`, `quotaExceeded: true`) while still being delegated downstream.
+- `quotas` defaults to `[]` (no behavior change). On a `0.1.7-alpha` host the list is live-editable; the next decision sees the new value. Malformed entries (missing/duplicate `id`, empty `tools`, non-positive `maxCalls`, negative `windowMs`, invalid glob) fail the config loudly. `/rules quotas` shows each quota and this session's usage; `/rules doctor` includes a `quota=...` line.
 
 ## FAQ
 

@@ -113,6 +113,7 @@ dsh plugin --profile <name> add dsh-permission-rules
 - **अंतर्निहित उच्च-जोखिम बेसलाइन** — शिप किया गया deny/ask नियम-सेट (विनाशकारी कमांड, privilege escalation, download-and-execute, संवेदनशील paths) डिफ़ॉल्ट रूप से सक्षम और **अपरिवर्तनीय** है: यह उपयोगकर्ता नियमों से पहले मूल्यांकित होता है, इसलिए प्रोजेक्ट फ़ाइल या एजेंट शिप किए गए deny/ask को ओवरराइड नहीं कर सकते। इसे हटाने के लिए `builtin.enabled: false` या ऐतिहासिक क्रम के लिए `builtin.immutable: false` सेट करें।
 - **पदानुक्रमित नियम फ़ाइलें** — वैकल्पिक `searchUp` सत्र cwd से फ़ाइलसिस्टम रूट तक हर `.dsh/rules.yaml` को मिलाता है, निकटतम पहले।
 - **ड्राई-रन रोलआउट** — `enforce: false` ऑडिट करता है कि नीति *क्या* करती, जबकि हर कॉल पास हो जाती है।
+- **प्रति-टूल कॉल कोटा** — वैकल्पिक `quotas` सीमित करता है कि कोई सत्र (या स्लाइडिंग विंडो) मेल खाने वाले टूल, जैसे `mcp__*`, पर कितनी नीति-स्वीकृत कॉलें कर सकता है; सीमा से अधिक कॉल पठनीय कारण के साथ अस्वीकृत होती हैं और ऑडिट होती हैं। स्टेट केवल मेमोरी में रहता है और यह सुरक्षा सीमा नहीं है (देखें "प्रति-टूल कॉल कोटा")।
 - **हॉट रीलोड** — debounce के साथ Chokidar watch; फ़ाइल-स्तर पर टूटा संपादन पिछले नियम रखता है और कभी क्रैश नहीं करता, जबकि एक अमान्य नियम केवल स्वयं अक्षम होता है। WSL होस्ट पर, या `/mnt/<drive>` के अंतर्गत नियम फ़ाइल के लिए, watch polling पर चला जाता है क्योंकि वहाँ native change events अविश्वसनीय हैं।
 - **ज़ोर से, पर सीमित** — फ़ाइल-स्तरीय त्रुटियाँ (अमान्य YAML आदि) `badFilePolicy` का पालन करती हैं; एक अमान्य नियम (खराब glob/regex, अज्ञात फ़ील्ड/action) केवल स्वयं अक्षम होता है और स्टार्टअप व `/rules` में दिखता है, बाकी नियम काम करते रहते हैं (issue #49)।
 
@@ -121,7 +122,7 @@ dsh plugin --profile <name> add dsh-permission-rules
 | सतह | प्रकार | टिप्पणियाँ |
 |---|---|---|
 | `tools/pre-execute` | listener | पहला मेल खाने वाला allow/deny/ask नियम + नेटवर्क URL-उम्मीदवार निष्कर्षण |
-| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `network` · `decisions [n]` · `test <tool> <json>` |
+| `/rules` | command | `list` · `reload` · `profile` · `grants` · `grant` · `revoke` · `doctor` · `quotas` · `network` · `decisions [n]` · `test <tool> <json>` |
 | `permissionRules/decision` | event | हर हिट और passthrough का केवल-लॉग ऑडिट |
 | `permissionRules/network` | event | अवरुद्ध कनेक्शनों का proxy-परत ऑडिट |
 | HTTP/CONNECT proxy | service | शेल सबप्रोसेस ट्रैफ़िक नियंत्रित करने वाला अंतर्निहित स्थानीय proxy |
@@ -135,7 +136,8 @@ dsh plugin --profile <name> add dsh-permission-rules
 /rules grants                 list granted ask rules and active ask rules
 /rules grant <rule-id>        satisfy that ask rule for this session (explicit user command)
 /rules revoke <rule-id>       withdraw a session grant
-/rules doctor                 report guard, audit, trust, network mode and known coverage gaps
+/rules doctor                 report guard, audit, trust, quota, network mode and known coverage gaps
+/rules quotas                 show configured per-tool call quotas and this session's usage
 /rules decisions [n]          show the last n permission decisions of this session (default 10)
 /rules test <tool> <json>     dry-evaluate the rules against a hypothetical call
 ```
@@ -254,12 +256,32 @@ Codex शैली की **प्रोसेस-स्तरीय नेट�
 | `trustedProjectRoots` | *(कोई नहीं)* | कार्यक्षेत्र रूट जिनकी प्रोजेक्ट-लोकल नियम फ़ाइलें भरोसेमंद हैं |
 | `defaultAction` | `allow` | बिना मेल खाने वाले कॉल पर क्रिया: `allow` / `deny` / `ask` |
 | `onMissingPolicy` | `allow` | उपयोगकर्ता नियम फ़ाइल न होने पर क्रिया (शिप किया गया बेसलाइन इसमें नहीं गिना जाता) |
+| `quotas` | `[]` | वैकल्पिक प्रति-टूल कॉल कोटा: `id`, `tools` (globs), `agents` (वैकल्पिक चयनकर्ता), `maxCalls`, `windowMs` (`0` = सत्र जीवनकाल)। पहला मेल खाने वाला कोटा लागू होता है; नीति-स्वीकृत कॉलों पर गिना जाता है; केवल मेमोरी में, सुरक्षा सीमा नहीं (देखें "प्रति-टूल कॉल कोटा") |
 | `auditLedgerPath` | *(कोई नहीं)* | निर्णयों और नेटवर्क ब्लॉकों की append-only JSONL लेजर |
 | `defaultProfile` | *(कोई नहीं)* | `/rules profile` चयन न होने पर सत्र प्रोफ़ाइल |
 | `statePath` | `$DSH_HOME/permission-rules/state.json` | प्रति-सत्र प्रोफ़ाइल और अनुदान का स्थायी स्टेट |
 | `builtin.immutable` | `true` | उपयोगकर्ता नियमों से पहले शिप किया गया बेसलाइन लागू करता है; प्रोजेक्ट/एजेंट allow इसे ओवरराइड नहीं कर सकते |
 
 </details>
+
+### प्रति-टूल कॉल कोटा
+
+टूल कॉलों के लिए वैकल्पिक, डिफ़ॉल्ट रूप से बंद प्रवेश-सीमाएँ, प्लगइन कॉन्फ़िग में कॉन्फ़िगर की जाती हैं (नियम फ़ाइल में नहीं):
+
+```yaml
+quotas:
+  - id: mcp-burst
+    tools: ["mcp__*"]        # टूल-नाम globs, match.tools जैसी ही अर्थ-व्यवस्था
+    agents: ["main"]         # वैकल्पिक agent-identity चयनकर्ता; अनुपस्थित/खाली = सभी कॉलर
+    maxCalls: 20
+    windowMs: 60000          # 0/अनुपस्थित = सत्र जीवनकाल; >0 = स्लाइडिंग विंडो
+```
+
+- **पहला** ऐसा कोटा लागू होता है जिसके `tools` और `agents` मेल खाते हों (नियमों की तरह first-match)। कॉल तभी गिनी जाती है जब नियम-परत उसे स्वीकार करती हो (`allow` या `ask`); मौजूदा हार्ड अस्वीकृतियाँ (नियम `deny`, नीति-फ़ाइल संरक्षण, नेटवर्क गार्ड) कोटा गेट से पहले लौटती हैं और कभी नहीं गिनी जातीं। ask अनुदान `ask` नियम को संतुष्ट करते हैं पर कोटा को बायपास नहीं करते।
+- कोटा समाप्त होने पर कॉल `[quota: denied]` पठनीय कारण के साथ अस्वीकृत होती है, जिसमें कोटा id, उपयोग और विंडो होते हैं। ऑडिट पंक्ति वैकल्पिक फ़ील्ड `quotaId`, `quotaUsage`, `quotaMaxCalls`, `quotaWindowMs` और `quotaExceeded: true` रखती है; `auditLedgerPath` वही पंक्ति दोहराता है।
+- कोटा स्टेट **केवल मेमोरी में** रहता है, प्रति सत्र कुंजीबद्ध (बिना सत्र वाली कॉलें एक होस्ट बकेट साझा करती हैं), और पुनःआरंभ पर साफ़ हो जाता है। यह बजट/दुरुपयोग-नियंत्रण गेट है, सुरक्षा सीमा नहीं: पुनःआरंभ या कॉल का दावा करने वाला पहले का `tools/pre-execute` listener इसे बायपास कर सकता है।
+- `enforce: false` (ड्राई-रन) में स्वीकृत कॉलें भी कोटा खर्च करती हैं और सीमा से अधिक कॉल would-be अस्वीकृति (`dryRun: true`, `quotaExceeded: true`) के रूप में दर्ज होकर भी डाउनस्ट्रीम प्रत्यायोजित रहती है।
+- `quotas` का डिफ़ॉल्ट `[]` है (कोई व्यवहार-परिवर्तन नहीं)। `0.1.7-alpha` होस्ट पर सूची live-एडिट हो सकती है; अगला निर्णय नया मान देखता है। विकृत प्रविष्टियाँ (गुम/डुप्लिकेट `id`, खाली `tools`, गैर-धनात्मक `maxCalls`, ऋणात्मक `windowMs`, अमान्य glob) कॉन्फ़िग को ज़ोर से विफल करती हैं। `/rules quotas` हर कोटा और इस सत्र का उपयोग दिखाता है; `/rules doctor` में `quota=...` पंक्ति शामिल है।
 
 ## FAQ
 

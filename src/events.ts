@@ -68,6 +68,14 @@ declare module '@deepseek-ai/dsh-session/types' {
      *   file-level failure left an empty/previous chain, or per-rule load
      *   errors disabled part of it), or `'out-of-scope'` (no rule file
      *   applied to this workspace at all).
+     *
+     * Per-tool call quotas add five more BACKWARD-COMPATIBLE optional
+     * fields on rows whose call matched a configured quota: `quotaId`,
+     * `quotaUsage` (usage after the admitted call, or current usage at a
+     * denial), `quotaMaxCalls`, `quotaWindowMs` (`0` = session lifetime),
+     * and `quotaExceeded: true` on a quota denial, with `reason` carrying
+     * the quota's model-visible denial text. No existing field changes
+     * meaning; a row without a quota match is byte-for-byte the old shape.
      */
     'permissionRules/decision': {
       toolName: string
@@ -87,6 +95,16 @@ declare module '@deepseek-ai/dsh-session/types' {
       profile?: string
       /** True when a user-issued session grant satisfied this rule's ask. */
       granted?: true
+      /** Id of the quota that matched this call, when quotas are configured. */
+      quotaId?: string
+      /** Quota usage after an admitted call, or the current usage at a denial. */
+      quotaUsage?: number
+      /** The matched quota's `maxCalls`. */
+      quotaMaxCalls?: number
+      /** The matched quota's window in milliseconds; `0` = session lifetime. */
+      quotaWindowMs?: number
+      /** True when the quota denied this call. */
+      quotaExceeded?: true
     }
     /**
      * One process-level network block (proxy layer), appended when the
@@ -157,6 +175,32 @@ export interface AuditDecision {
   profile?: string
   /** True when a user-issued session grant satisfied this rule's ask. */
   granted?: true
+  /** Id of the quota that matched this call, when quotas are configured. */
+  quotaId?: string
+  /** Quota usage after an admitted call, or the current usage at a denial. */
+  quotaUsage?: number
+  /** The matched quota's `maxCalls`. */
+  quotaMaxCalls?: number
+  /** The matched quota's window in milliseconds; `0` = session lifetime. */
+  quotaWindowMs?: number
+  /** True when the quota denied this call. */
+  quotaExceeded?: true
+}
+
+/** The quota facts carried into one audit row. */
+export interface AuditQuota {
+  /** The matched quota's id. */
+  readonly id: string
+  /** Usage after admission, or the current usage at a denial. */
+  readonly usage: number
+  /** The quota's configured maximum. */
+  readonly maxCalls: number
+  /** The quota's window in milliseconds; `0` = session lifetime. */
+  readonly windowMs: number
+  /** `true` when this call is denied by the quota. */
+  readonly exceeded?: true
+  /** Model-visible denial reason; present when `exceeded` is true. */
+  readonly reason?: string
 }
 
 /** The payload of one `permissionRules/network` audit record. */

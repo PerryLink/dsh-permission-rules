@@ -46,12 +46,15 @@ import { PermissionRulesRemoteService } from './remote-service.ts'
 import { attachSettingsSection } from './settings.ts'
 import { isMarkedAuditEvent } from './events.ts'
 import type { AuditAppend, AuditDecision, AuditNetworkBlock, DecisionOutcome, PassthroughReason } from './events.ts'
+import type { AuditQuota } from './events.ts'
 import { loadAppendPluginRecord, PLUGIN_RECORD_PREFIX, supportsPluginRecordAudit } from './plugin-record.ts'
 import type { AppendPluginRecord } from './plugin-record.ts'
 import { touchesProtectedPolicyFile } from './policy-files.ts'
 import { redactSecrets } from './redaction.ts'
 import { descriptorFor, effectsFor, validateToolDescriptor } from './tool-capabilities.ts'
 import type { ToolCapabilityDescriptor } from './tool-capabilities.ts'
+import { activeQuotaCalls, pruneQuotaCalls, quotaDenialReason, quotaMatches } from './quotas.ts'
+import type { ResolvedQuota } from './quotas.ts'
 
 export const name = 'permission-rules'
 
@@ -104,6 +107,9 @@ interface InFlightShell {
 
 /** The network-capable tools whose unlisted calls fall back to the mode default at `tools/pre-execute`. */
 const WEB_TOOLS: readonly string[] = ['web_fetch', 'web_search']
+
+/** Quota bucket shared by calls with no session (process lifetime; per-host, never persisted). */
+const HOST_QUOTA_BUCKET = 'host'
 
 /** Stale in-flight entries are dropped after this many milliseconds (attribution is best-effort). */
 const IN_FLIGHT_TTL_MS = 10 * 60 * 1000
@@ -239,6 +245,8 @@ export class PermissionRulesRuntime {
   private readonly sessionProfiles = new Map<string, string>()
   /** Per-session grants, keyed by session id then stable rule id. */
   private readonly sessionGrants = new Map<string, Set<string>>()
+  /** In-memory quota state: bucket key (session or host) → quota id → admitted call timestamps. */
+  private readonly quotaCalls = new Map<string, Map<string, number[]>>()
   private stateLoaded = false
   private stateWarned = false
 
@@ -880,6 +888,14 @@ export class PermissionRulesRuntime {
    * downstream outcome. Audit is appended once the final outcome is
    * known, so the recorded `outcome` matches what the waterfall settled
    * on.
+   * Configured quotas are a gate on calls the rule layer would admit
+   * (`allow` or `ask`): such a call is counted for its session and denied
+   * once the first matching quota is exhausted. Hard denials (policy
+   * protection, inactive/remote network, rule deny, user deny) return
+   * before the quota gate and are never counted. Dry-run counts exactly
+   * as enforcement would, records the would-be quota denial with
+   * `dryRun: true`, and still delegates. Ask grants satisfy the rule's
+   * ask but never bypass the quota.
    * @param exec - the pending call (name, parsed arguments, caller agent).
    * @param next - the downstream chain.
    * @returns the pre-execute decision.
@@ -922,48 +938,58 @@ export class PermissionRulesRuntime {
     }
     if (this.missingPolicyApplies(cwd) && this.config.onMissingPolicy !== 'allow') {
       const action = this.config.onMissingPolicy
-      return this.configuredDecision(exec, loaded, action, this.missingPolicyReason(action), next)
+      const quota = action === 'ask' ? this.evaluateQuotas(exec) : undefined
+      if (quota?.exceeded === true) return this.quotaDeniedDecision(exec, loaded, undefined, quota, next)
+      return this.configuredDecision(exec, loaded, action, this.missingPolicyReason(action), next, quota)
     }
     const hit = matchRules(loaded.compiled, exec.name, exec.arguments, cwd, this.matchContext(exec))
     if (hit !== undefined && hit.rule.action !== 'allow') {
       const structured = hit.rule.network !== undefined
       const reason = structured ? `${hit.rule.action === 'deny' ? '[network: denied]' : '[network: approval required]'} ${hit.rule.reason}` : hit.rule.reason
+      const quota = hit.rule.action === 'ask' ? this.evaluateQuotas(exec) : undefined
+      if (quota?.exceeded === true) return this.quotaDeniedDecision(exec, loaded, hit, quota, next)
       if (!this.config.enforce) {
         // Dry-run: match the rule, log what it WOULD do, and delegate.
         const decision = await next()
-        this.audit(exec, loaded, hit, decision.kind, true)
+        this.audit(exec, loaded, hit, decision.kind, true, undefined, undefined, false, quota)
         return decision
       }
       if (hit.rule.action === 'ask' && this.hasGrant(exec.agent?.session.id, hit.rule.ruleId)) {
         // User-issued session grant: satisfy this rule's ask but keep the
         // call in the waterfall so every later listener still gets a say.
         const decision = await next()
-        this.audit(exec, loaded, hit, decision.kind, false, undefined, undefined, true)
+        this.audit(exec, loaded, hit, decision.kind, false, undefined, undefined, true, quota)
         return decision
       }
       const outcome: DecisionOutcome = hit.rule.action
-      this.audit(exec, loaded, hit, outcome)
+      this.audit(exec, loaded, hit, outcome, false, undefined, undefined, false, quota)
       return { kind: outcome, reason }
     }
     if (hit === undefined) {
       const fallback = this.webToolFallback(exec)
       if (fallback !== undefined) {
+        const quota = fallback === 'ask' ? this.evaluateQuotas(exec) : undefined
+        if (quota?.exceeded === true) return this.quotaDeniedDecision(exec, loaded, undefined, quota, next, fallback)
         if (!this.config.enforce) {
           const decision = await next()
-          this.audit(exec, loaded, undefined, decision.kind, true, fallback)
+          this.audit(exec, loaded, undefined, decision.kind, true, fallback, undefined, false, quota)
           return decision
         }
-        this.audit(exec, loaded, undefined, fallback, false, fallback)
+        this.audit(exec, loaded, undefined, fallback, false, fallback, undefined, false, quota)
         return { kind: fallback, reason: blockMessage(defaultDecision(this.resolveNetworkMode(exec.agent?.session).mode, this.config.network.unlisted)) }
       }
       if (this.config.defaultAction !== 'allow') {
         const action = this.config.defaultAction
-        return this.configuredDecision(exec, loaded, action, `permission policy default action is ${action} (no rule matched)`, next)
+        const quota = action === 'ask' ? this.evaluateQuotas(exec) : undefined
+        if (quota?.exceeded === true) return this.quotaDeniedDecision(exec, loaded, undefined, quota, next)
+        return this.configuredDecision(exec, loaded, action, `permission policy default action is ${action} (no rule matched)`, next, quota)
       }
     }
+    const quota = this.evaluateQuotas(exec)
+    if (quota?.exceeded === true) return this.quotaDeniedDecision(exec, loaded, hit, quota, next)
     if (isShellTool(exec.name)) this.markShell(exec)
     const decision = await next()
-    this.audit(exec, loaded, hit, decision.kind)
+    this.audit(exec, loaded, hit, decision.kind, false, undefined, undefined, false, quota)
     return decision
   }
 
@@ -996,14 +1022,96 @@ export class PermissionRulesRuntime {
     action: 'deny' | 'ask',
     reason: string,
     next: () => Promise<PreToolDecision>,
+    quota?: AuditQuota,
   ): Promise<PreToolDecision> {
     if (!this.config.enforce) {
       const decision = await next()
-      this.audit(exec, loaded, undefined, decision.kind, true, action, reason)
+      this.audit(exec, loaded, undefined, decision.kind, true, action, reason, false, quota)
       return decision
     }
-    this.audit(exec, loaded, undefined, action, false, action, reason)
+    this.audit(exec, loaded, undefined, action, false, action, reason, false, quota)
     return { kind: action, reason }
+  }
+
+  /**
+   * The quota bucket for a call: its session id, or the shared host bucket
+   * when the call has no session. Session-less calls are counted (not
+   * silently exempted) so the gate cannot be bypassed by an unattributable
+   * caller; the host bucket has process lifetime and is never persisted.
+   */
+  private quotaBucketKey(exec: Pick<ToolExecution, 'agent'>): string {
+    const sessionId = exec.agent?.session.id
+    return sessionId === undefined ? HOST_QUOTA_BUCKET : `session:${sessionId}`
+  }
+
+  /**
+   * Apply the configured quotas to one policy-admitted (`allow`/`ask`) call.
+   * The first quota whose `tools`/`agents` match applies (first-match, like
+   * rules). On capacity the call is NOT counted (matching enforcement and
+   * keeping the windowed history bounded); otherwise the call's timestamp is
+   * recorded and the post-admission usage returned. Returns undefined when
+   * no quota matches.
+   */
+  private evaluateQuotas(exec: ToolExecution): AuditQuota | undefined {
+    const quotas = this.config.quotas
+    if (quotas.length === 0) return undefined
+    const candidates = agentCandidates(exec.agent)
+    const quota = quotas.find(candidate => quotaMatches(candidate, exec.name, candidates))
+    if (quota === undefined) return undefined
+    const bucketKey = this.quotaBucketKey(exec)
+    let bucket = this.quotaCalls.get(bucketKey)
+    if (bucket === undefined) {
+      bucket = new Map()
+      this.quotaCalls.set(bucketKey, bucket)
+    }
+    let timestamps = bucket.get(quota.id)
+    if (timestamps === undefined) {
+      timestamps = []
+      bucket.set(quota.id, timestamps)
+    }
+    const now = Date.now()
+    pruneQuotaCalls(timestamps, now, quota.windowMs)
+    const usage = timestamps.length
+    if (usage >= quota.maxCalls) {
+      return {
+        id: quota.id,
+        usage,
+        maxCalls: quota.maxCalls,
+        windowMs: quota.windowMs,
+        exceeded: true,
+        reason: quotaDenialReason(quota.id, usage, quota.maxCalls, quota.windowMs),
+      }
+    }
+    timestamps.push(now)
+    return { id: quota.id, usage: usage + 1, maxCalls: quota.maxCalls, windowMs: quota.windowMs }
+  }
+
+  /** Current usage of one quota for a bucket, without mutating state. */
+  private quotaUsage(bucketKey: string, quota: ResolvedQuota, now: number): number {
+    const timestamps = this.quotaCalls.get(bucketKey)?.get(quota.id)
+    return timestamps === undefined ? 0 : activeQuotaCalls(timestamps, now, quota.windowMs)
+  }
+
+  /**
+   * Terminate a policy-admitted call whose quota is exhausted: deny with the
+   * quota's readable reason (or, under dry-run, record the would-be denial
+   * and delegate). The caller already has the audit facts for the row.
+   */
+  private async quotaDeniedDecision(
+    exec: ToolExecution,
+    loaded: LoadedRules,
+    hit: RuleHit | undefined,
+    quota: AuditQuota,
+    next: () => Promise<PreToolDecision>,
+    modeDefault?: 'deny' | 'ask',
+  ): Promise<PreToolDecision> {
+    if (!this.config.enforce) {
+      const decision = await next()
+      this.audit(exec, loaded, hit, decision.kind, true, modeDefault, undefined, false, quota)
+      return decision
+    }
+    this.audit(exec, loaded, hit, 'deny', false, modeDefault, undefined, false, quota)
+    return { kind: 'deny', reason: quota.reason ?? quotaDenialReason(quota.id, quota.usage, quota.maxCalls, quota.windowMs) }
   }
 
   /**
@@ -1084,7 +1192,12 @@ export class PermissionRulesRuntime {
    * adds `ruleId` to every hit row (explicit `id` or content fingerprint;
    * `ruleIndex` is retained) and `passthroughReason` to every passthrough
    * row, so a fleet consumer can tell routine no-match traffic from a
-   * degraded/stale policy and from a workspace with no rule file.
+   * degraded/stale policy and from a workspace with no rule file. Quota
+   * matches add `quotaId`/`quotaUsage`/`quotaMaxCalls`/`quotaWindowMs`, plus
+   * `quotaExceeded` on a denial whose `reason` is the quota's readable
+   * denial text; a quota denial of a rule hit keeps the rule attribution
+   * (action stays the rule's action, outcome becomes deny) just like a
+   * downstream denial.
    * Agentless calls have no session to audit; append failures are
    * contained so an audit hiccup can never change a permission decision.
    * @param exec - the pending call.
@@ -1094,12 +1207,22 @@ export class PermissionRulesRuntime {
    * @param dryRun - mark the record as a would-be decision (dry-run mode).
    * @param modeDefault - the network mode-default action when no rule fired.
    * @param networkReason - the mode-default reason to record instead of the generic text (proxy-inactive denial).
+   * @param granted - true when a user-issued session grant satisfied the ask rule.
+   * @param quota - the matched quota's facts, when quotas are configured.
    */
-  audit(exec: ToolExecution, loaded: LoadedRules, hit: RuleHit | undefined, outcome: DecisionOutcome, dryRun = false, modeDefault?: 'deny' | 'ask', networkReason?: string, granted = false): void {
-    if (this.config.audit === 'hits' && hit === undefined && modeDefault === undefined) return
+  audit(exec: ToolExecution, loaded: LoadedRules, hit: RuleHit | undefined, outcome: DecisionOutcome, dryRun = false, modeDefault?: 'deny' | 'ask', networkReason?: string, granted = false, quota?: AuditQuota): void {
+    if (this.config.audit === 'hits' && hit === undefined && modeDefault === undefined && quota === undefined) return
     const agent = exec.agent
-    const action = hit === undefined ? (modeDefault ?? 'passthrough') : hit.rule.action
+    const quotaDenied = quota?.exceeded === true
+    const action = hit === undefined ? (quotaDenied ? 'deny' : (modeDefault ?? 'passthrough')) : hit.rule.action
     const profile = this.profileOfSession(agent?.session.id)
+    const reason = quotaDenied
+      ? quota.reason
+      : hit !== undefined
+        ? hit.rule.reason
+        : modeDefault === undefined
+          ? undefined
+          : (networkReason ?? `${modeDefault === 'deny' ? '[network: denied]' : '[network: approval required]'} network mode default (no rule matched)`)
     const data: AuditDecision = {
       toolName: exec.name,
       callId: exec.callId,
@@ -1109,9 +1232,16 @@ export class PermissionRulesRuntime {
       cwd: loaded.cwd,
       policyHash: this.policyHash(loaded, profile),
       ...(profile === undefined ? {} : { profile }),
-      ...hit !== undefined ? { ruleIndex: hit.ruleIndex, ruleId: hit.rule.ruleId, reason: hit.rule.reason } : {},
-      ...hit === undefined && modeDefault === undefined ? { passthroughReason: this.passthroughReason(loaded) } : {},
-      ...modeDefault !== undefined ? { reason: networkReason ?? `${modeDefault === 'deny' ? '[network: denied]' : '[network: approval required]'} network mode default (no rule matched)` } : {},
+      ...(hit === undefined ? {} : { ruleIndex: hit.ruleIndex, ruleId: hit.rule.ruleId }),
+      ...(reason === undefined ? {} : { reason }),
+      ...(hit === undefined && modeDefault === undefined && !quotaDenied ? { passthroughReason: this.passthroughReason(loaded) } : {}),
+      ...(quota === undefined ? {} : {
+        quotaId: quota.id,
+        quotaUsage: quota.usage,
+        quotaMaxCalls: quota.maxCalls,
+        quotaWindowMs: quota.windowMs,
+        ...(quotaDenied ? { quotaExceeded: true as const } : {}),
+      }),
       ...dryRun ? { dryRun: true as const } : {},
       ...granted ? { granted: true as const } : {},
     }
@@ -1189,6 +1319,7 @@ export class PermissionRulesRuntime {
    * policy content agree.
    */
   private policyHash(loaded: LoadedRules, profile?: string): string {
+    const quotas = this.config.quotas
     const payload = {
       v: 1,
       rules: loaded.compiled.rules.map(rule => [rule.ruleId, rule.enabled, rule.action]),
@@ -1200,6 +1331,17 @@ export class PermissionRulesRuntime {
         mode: this.config.network.mode,
         unlisted: this.config.network.unlisted,
       },
+      // Omitted when no quotas are configured so the historical hash stays
+      // stable for existing deployments; configuring quotas changes it.
+      ...(quotas.length === 0 ? {} : {
+        quotas: quotas.map(quota => ({
+          id: quota.id,
+          tools: quota.tools,
+          agents: quota.agents,
+          maxCalls: quota.maxCalls,
+          windowMs: quota.windowMs,
+        })),
+      }),
     }
     return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16)
   }
@@ -2084,6 +2226,10 @@ export class PermissionRulesRuntime {
       if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
       return this.doctorCommand(invocation, cwd, prose)
     }
+    if (verb === 'quotas') {
+      if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
+      return this.quotaCommand(invocation, prose)
+    }
     if (verb === 'profile') {
       if (rest.length > 1) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
       if (rest.length === 1) {
@@ -2358,15 +2504,48 @@ export class PermissionRulesRuntime {
     const { mode, sandboxMode } = this.resolveNetworkMode(invocation.agent.session)
     const presets = this.ctx.get('permissionPresets') as { current?: (session: unknown) => string } | undefined
     const hasLedger = this.config.auditLedgerPath !== undefined
+    const quota = this.quotaStatusLine(invocation.agent.session.id)
     const lines = [
       prose.doctorHeader,
       `- enforce=${this.config.enforce} guard=${this.guardRegistered ? 'monotonic' : 'not-available'} sessionAudit=${this.auditSupport} pluginRecord=${this.pluginRecordAppender() !== null ? 'available' : 'unavailable'} ledger=${hasLedger ? 'configured' : 'off'}`,
       `- policy=sources:${loaded?.sources.length ?? 'unreadable'} rules:${loaded?.compiled.rules.length ?? 'unreadable'} issues:${loaded?.issues?.length ?? 0} defaultAction=${this.config.defaultAction} onMissingPolicy=${this.config.onMissingPolicy} missingPolicyNow=${this.missingPolicyApplies(cwd)}`,
+      `- quota=${quota}`,
       `- trust=builtinImmutable:${this.config.builtin.immutable} projectRules=${this.config.projectRules} protectPolicyFiles=${this.config.protectPolicyFiles}`,
       `- network=enabled:${this.config.network.enabled} configured:${this.config.network.mode} effective:${mode} sandbox:${sandboxMode ?? 'unknown'} fallback:${this.config.network.autoFallback} proxy:${this.proxyActive() ? 'active' : 'inactive'} loopback:${this.config.network.loopback}`,
       `- session=permissionPreset:${presets?.current?.(invocation.agent.session) ?? 'unknown'} profile:${this.profileOfSession(invocation.agent.session.id) ?? 'none'} host:local`,
       `- coverage=remoteShell:${this.config.network.enabled && mode !== 'allow-all' ? 'fail-closed' : 'unmanaged'} hostFetch:uncovered ptcDirectEffects:uncovered browserMcpTraffic:tool-rules-only`,
     ]
+    return { kind: 'success', text: lines.join('\n') }
+  }
+
+  /** One key=value summary of quota configuration and this session's current usage. */
+  private quotaStatusLine(sessionId: string): string {
+    const quotas = this.config.quotas
+    if (quotas.length === 0) return 'configured:0'
+    const now = Date.now()
+    const bucketKey = `session:${sessionId}`
+    const usage = quotas.map(quota => {
+      const used = this.quotaUsage(bucketKey, quota, now)
+      const window = quota.windowMs === 0 ? 'session' : `${quota.windowMs}ms`
+      return `${quota.id}=${used}/${quota.maxCalls}@${window}`
+    }).join(',')
+    return `configured:${quotas.length} sessionUsage:${usage}`
+  }
+
+  /** `/rules quotas`: show every configured quota and this session's current usage. */
+  private quotaCommand(invocation: CommandInvocation, prose: UiProse): CommandResult {
+    const quotas = this.config.quotas
+    if (quotas.length === 0) return { kind: 'success', text: prose.noQuotas }
+    const now = Date.now()
+    const bucketKey = `session:${invocation.agent.session.id}`
+    const lines = [prose.quotaHeader]
+    for (const quota of quotas) {
+      const used = this.quotaUsage(bucketKey, quota, now)
+      const tools = quota.tools.join(',')
+      const agents = quota.agents.length === 0 ? '*' : quota.agents.join(',')
+      const window = quota.windowMs === 0 ? 'session' : `${quota.windowMs}ms`
+      lines.push(`- id=${quota.id} tools=${tools} agents=${agents} maxCalls=${quota.maxCalls} window=${window} used=${used} remaining=${Math.max(0, quota.maxCalls - used)}`)
+    }
     return { kind: 'success', text: lines.join('\n') }
   }
 
@@ -2724,8 +2903,8 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
   // attachNetworkProxy() is pending would otherwise lose the /rules command.
   ctx.commands.register({
     name: 'rules',
-    description: 'list, reload, audit, dry-test, inspect the network policy, or report enforcement coverage for this workspace',
-    input: { hint: '[list | reload | profile [name|none] | grants | grant <rule-id> | revoke <rule-id> | doctor | network | decisions [n] | test [--cwd <dir>] [--env K=V] [--agent <sel>] [--profile <name>] [--platform <name>] [--host <id>] <tool> <json-args>]' },
+    description: 'list, reload, audit, dry-test, inspect quotas and the network policy, or report enforcement coverage for this workspace',
+    input: { hint: '[list | reload | profile [name|none] | grants | grant <rule-id> | revoke <rule-id> | doctor | quotas | network | decisions [n] | test [--cwd <dir>] [--env K=V] [--agent <sel>] [--profile <name>] [--platform <name>] [--host <id>] <tool> <json-args>]' },
     handler: invocation => runtime.command(invocation),
   })
   // Issue #49: a broken rule used to be visible only as one line in the host

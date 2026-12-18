@@ -197,8 +197,11 @@ rules:
 | `policyHash` | 全部 | 生效规则链（内容 id + 启用位 + 顺序）、`defaultAction`、`onMissingPolicy`、网络模式与当前配置档的 16 位 SHA-256 指纹。 |
 | `profile` | 全部（若设置） | `/rules profile` 选中的会话配置档。 |
 | `granted` | ask 命中 | 用户显式 `/rules grant` 满足该 ask 时为 `true`；规则行仍保留 `action: ask` 与真实 `outcome`。 |
+| `quotaId`、`quotaUsage`、`quotaMaxCalls`、`quotaWindowMs` | 命中配额的调用 | 可选配额事实：配额 id、放行后的用量（拒绝时为当前用量）、`maxCalls` 与窗口（`0` = 会话生命周期）。配额拒绝追加 `quotaExceeded: true`，并在 `reason` 中给出可读的 `[quota: denied]` 文本；若被配额拒绝的调用本来命中了 allow/ask 规则，规则归属仍保留（`action` 仍是规则动作，`outcome` 变为 deny），与下游拒绝一致。 |
 
 命中行的 `source` 是命中规则所在文件，透传行是最近的生效文件或 `''`。0.3.x 的会话 sink 使用宿主 plugin-record 接口（`plugin:dsh-permission-rules/decision`）；更早的 marker-aware 宿主使用 `permissionRules/decision`。`auditLedgerPath` 以不依赖这两种事件形状的 append-only JSONL 格式同步写决策和网络拦截。
+
+逐工具调用配额（`quotas`）是插件配置，不是规则语法：它用与 `match.tools`/`match.agents` 相同的 glob/选择器语义选取工具与 agent，并对规则层本来会放行的调用（`allow` 或 `ask`）按会话（或滑动窗口）计数。它不需要规则文件条目，既有的硬拒绝在配额门前就已返回。配置、首个匹配语义、干跑行为与仅内存（非安全边界）状态的说明见 README「逐工具调用配额」。
 
 ## 加载与热更新
 
@@ -210,7 +213,7 @@ rules:
 - 预期存在但缺失的规则文件（未生效的项目文件、被删除后的 fallback）会通过其最近存在祖先目录被监听：会话中途创建即自动采纳，无需手动重载。`searchUp` 下只监听 cwd 层级的候选——更上层祖先新建规则文件仍需 `/rules reload`。
 - `/rules` 列出当前规则（`list` 为显式别名）；多文件链中每条规则行标注自己的来源文件。`builtin.immutable`（默认 true）把随附基线设为不可覆盖的底线；除非工作区列入 `trustedProjectRoots` 或设 `projectRules: trusted`，项目本地 `allow` 规则默认禁用。
 - `/rules profile [name|none]`、`/rules grants`、`/rules grant <rule-id>`、`/rules revoke <rule-id>` 管理会话的叠加配置档与显式 ask 授权。授权只由用户命令产生，绝不从模型或审批结果推断。
-- `/rules doctor` 以稳定 key=value 行输出强制等级：guard 类型、会话审计/账本状态、信任设置、生效网络模式、当前配置档与已知未覆盖路径（宿主 fetch、PTC 直接效果、浏览器/MCP 流量）。
+- `/rules quotas` 列出每个已配置配额及本会话当前用量与剩余次数。`/rules doctor` 以稳定 key=value 行输出强制等级：guard 类型、会话审计/账本状态、信任设置、配额配置/用量、生效网络模式、当前配置档与已知未覆盖路径（宿主 fetch、PTC 直接效果、浏览器/MCP 流量）。
 - `/rules test` 支持前置标志：`--cwd <目录>` 换一个工作区求值（规则发现与路径归一化都切换）；`--env 键=值`（可重复）覆盖宿主环境变量以测试 `when.env`；`--agent <选择器>`（可重复）为 `agents` 维度提供身份候选；`--profile <名称>` 选择配置档；`--platform <平台名>` 覆盖宿主平台；`--host <id>` 选择执行主机。
 - `enforce: false` 让插件进入干跑模式：deny/ask 命中只写审计（带 `dryRun` 标记，记录「本会做什么」与下游真实结果），所有调用照常透传——用于在生产环境先试跑新策略再强制执行。激活期间 `/rules` 会打印干跑提示。
 - 设置页的**放行**动作会在真正裁决该连接的最近一个规则文件的**最前面**插入一条 `match.network.domains` 放行规则（规则首个匹配生效，追加在既有匹配 `deny` 之后只会成为死文本），写入后立即重读规则链——含无会话宿主链——无需重启。

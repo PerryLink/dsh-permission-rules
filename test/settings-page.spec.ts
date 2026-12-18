@@ -109,6 +109,27 @@ describe('attachSettingsSection', () => {
     expect(source.current?.().network.proxyPort).toBe(0)
   })
 
+  it('reads live quota edits on the next config read (no remount)', () => {
+    const ctx = new Context()
+    const { runtime, source } = fakeRuntime()
+    const config = liveConfig()
+
+    attachSettingsSection(ctx, runtime, config)
+    expect(source.current?.().quotas).toEqual([])
+
+    commit(config, { quotas: [{ id: 'mcp-burst', tools: ['mcp__*'], maxCalls: 2, windowMs: 1000 }] })
+    expect(source.current?.().quotas[0]).toMatchObject({
+      id: 'mcp-burst',
+      tools: ['mcp__*'],
+      agents: [],
+      maxCalls: 2,
+      windowMs: 1000,
+    })
+
+    commit(config, { quotas: [] })
+    expect(source.current?.().quotas).toEqual([])
+  })
+
   it('rebinds the network proxy only when a bind/env-relevant knob changed', () => {
     const ctx = new Context()
     const { runtime, rebind } = fakeRuntime()

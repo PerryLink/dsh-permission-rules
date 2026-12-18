@@ -1,3 +1,10 @@
+## v0.10.0 - 2026-12-18
+
+### Added
+
+- **Per-tool call quotas.** The optional, default-off `quotas` config list adds admission limits on the `tools/pre-execute` path: each entry selects tools with tool-name globs (e.g. `mcp__*`) and optionally agents with the existing identity selectors, then caps policy-admitted calls per session (`windowMs: 0`, the default) or within a sliding window. The first matching quota applies; a call is counted only when the rule layer would admit it (`allow` or `ask`) — existing hard denials, rule priority, ask grants, dry-run delegation, the monotonic guard and network paths are unchanged (ask grants satisfy an ask rule but never bypass the quota). Over-limit calls are denied with a readable `[quota: denied]` reason naming the quota id, usage, and window; in-memory state is keyed by session (session-less calls share one per-host bucket), clears on restart, and is explicitly not a security boundary.
+- **Quota audit and visibility.** Quota matches add backward-compatible optional fields to `permissionRules/decision` (`quotaId`, `quotaUsage`, `quotaMaxCalls`, `quotaWindowMs`, `quotaExceeded` on a denial) and mirror to `auditLedgerPath`; existing fields and stored-log read paths are unchanged. `/rules quotas` lists configured quotas with this session's usage and `/rules doctor` reports a `quota=...` line. The five READMEs, config tables, and `docs/rules-format*.md` document the configuration, first-match semantics, dry-run behavior, and state caveat.
+
 ## v0.9.1 - 2026-12-17
 
 ### Changed

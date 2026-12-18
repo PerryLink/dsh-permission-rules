@@ -22,6 +22,10 @@ import type { NetworkMode, UnlistedAction } from './network.ts'
 import { NETWORK_MODES } from './network.ts'
 import { resolveBuiltinRulesPath } from './builtin-rules.ts'
 import type { UiLanguage } from './prose.ts'
+import { resolveQuotas } from './quotas.ts'
+import type { QuotaConfig, ResolvedQuota } from './quotas.ts'
+
+export type { QuotaConfig, ResolvedQuota } from './quotas.ts'
 
 /** What happens when a discovered rule file exists but cannot be parsed or compiled. */
 export type BadFilePolicy = 'fail' | 'ignore-with-warning'
@@ -219,6 +223,16 @@ export interface Config {
    */
   onMissingPolicy?: MissingPolicyAction
   /**
+   * Optional per-tool-call admission quotas (default `[]` — off). A call
+   * whose tool name matches a quota (and, when the quota names `agents`,
+   * whose caller identity matches) is counted once per session when the
+   * rule layer would admit it (`allow`/`ask`); once the quota is exhausted
+   * the call is denied. The first quota whose `tools`/`agents` match wins.
+   * State is in memory only (per session, cleared on restart) and is not a
+   * security boundary.
+   */
+  quotas?: QuotaConfig[] | undefined
+  /**
    * Optional append-only JSONL audit ledger path. When set, every session
    * audit row (and the matching network blocks) is mirrored here, including
    * on hosts where the session log cannot safely carry ignorable events.
@@ -288,6 +302,7 @@ export interface ResolvedConfig {
   readonly trustedProjectRoots: readonly string[]
   readonly defaultAction: DefaultAction
   readonly onMissingPolicy: MissingPolicyAction
+  readonly quotas: readonly ResolvedQuota[]
   readonly auditLedgerPath: string | undefined
   readonly defaultProfile: string | undefined
   readonly statePath: string | undefined
@@ -314,6 +329,15 @@ function live<S extends { volatile(): unknown }>(schema: S): ReturnType<S['volat
     ? builder.volatile()
     : (schema as unknown as ReturnType<S['volatile']>)
 }
+
+/** One quota entry as the schema/editor sees it; validated deeply in `resolveConfig`. */
+const QuotaEntrySchema: Schemastery<{ id: string; tools: string[]; agents: string[]; maxCalls: number; windowMs: number }> = z.object({
+  id: z.string().required(),
+  tools: z.array(z.string()).required(),
+  agents: z.array(z.string()).default([]),
+  maxCalls: z.number().step(1).min(1).required(),
+  windowMs: z.number().step(1).min(0).default(0),
+})
 
 /**
  * Schemastery schema: the loader validates and fills defaults before
@@ -368,6 +392,7 @@ export const Config = z.object({
   trustedProjectRoots: live(z.array(z.string()).default([])),
   defaultAction: live(z.union(['allow', 'deny', 'ask'] as const).default('allow')),
   onMissingPolicy: live(z.union(['allow', 'deny', 'ask'] as const).default('allow')),
+  quotas: live(z.array(QuotaEntrySchema).default([])),
   auditLedgerPath: live(z.string()),
   defaultProfile: live(z.string()),
   statePath: live(z.string()),
@@ -423,6 +448,7 @@ export function plainConfig(config: ConfigInput): Config {
     trustedProjectRoots: Array.from(config.trustedProjectRoots.get() as ArrayLike<string>),
     defaultAction: config.defaultAction.get(),
     onMissingPolicy: config.onMissingPolicy.get(),
+    quotas: Array.from(config.quotas.get() as ArrayLike<QuotaConfig>),
     auditLedgerPath: config.auditLedgerPath.get(),
     defaultProfile: config.defaultProfile.get(),
     statePath: config.statePath.get(),
@@ -493,6 +519,7 @@ export function resolveConfig(input: ConfigInput = {}): ResolvedConfig {
   assertEnum('defaultAction', defaultAction, ['allow', 'deny', 'ask'])
   const onMissingPolicy = config.onMissingPolicy ?? 'allow'
   assertEnum('onMissingPolicy', onMissingPolicy, ['allow', 'deny', 'ask'])
+  const quotas = resolveQuotas(config.quotas, maxGlobStars)
   if (config.auditLedgerPath !== undefined && config.auditLedgerPath.trim().length === 0) {
     throw new TypeError('auditLedgerPath must be a non-empty path when set')
   }
@@ -528,6 +555,7 @@ export function resolveConfig(input: ConfigInput = {}): ResolvedConfig {
     trustedProjectRoots,
     defaultAction,
     onMissingPolicy,
+    quotas,
     auditLedgerPath,
     defaultProfile,
     statePath,
