@@ -1,3 +1,7 @@
+## v0.10.1 - 2026-12-18
+
+- Compatibility: verify against DeepSeek Harness 0.3.0-rc.4 and refresh the five-language README verification stamps; devDependencies/toolchain pins are aligned to 0.3.0-rc.4 (engines.dsh/peers append-only).
+
 ## v0.10.0 - 2026-12-18
 
 ### Added

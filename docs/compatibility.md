@@ -32,7 +32,7 @@ This file keeps no separate version matrix of its own.
 - Manifest declarations only: no DSH release was installed, upgraded or downgraded
   and run against this plugin in this pass.
 - The compat workflow probes three npm lines (`0.2.2-rc.5`, `0.2.3-alpha.4`,
-  and `0.3.0-rc.3`), not every release admitted by the declared ranges.
+  and `0.3.0-rc.3` and `0.3.0-rc.4`), not every release admitted by the declared ranges.
 - The browser client was not exercised in a live host here.
 - Session audit on 0.3.x uses the host's experimental plugin-record append; the
   independent JSONL ledger is the stable fallback, and `permissionRules/network`

@@ -10,7 +10,7 @@
 
 Un middleware de permisos declarativo al estilo Claude Code para DeepSeek Harness: las reglas deciden lo conocido y un modelo revisor decide lo desconocido; además incluye una política de red de nivel de proceso al estilo Codex y un proxy local que gobiernan la salida de los subprocesos de shell.
 
-Verificado con las dependencias de prueba de DeepSeek Harness `dsh-v0.3.0-rc.3` (2026-12-17); la captura de portada es de rc.1.
+Verificado con las dependencias de prueba de DeepSeek Harness `dsh-v0.3.0-rc.4` (2026-12-18); la captura de portada es de rc.1.
 
 [Instalar](#instalación-en-tres-pasos) · [Configuración](#configuración) · [FAQ](#faq) · [简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
 
@@ -346,7 +346,7 @@ No. Los nombres de herramienta llevan namespace y no se toma ningún nombre desn
 
 ## Interoperabilidad con otros plugins DSH
 
-Verificado con **DSH `0.3.0-rc.3`** y el conjunto de plugins de muchas estrellas encuestado el 2026-10-05.
+Verificado con **DSH `0.3.0-rc.4`** y el conjunto de plugins de muchas estrellas encuestado el 2026-10-05.
 
 Este plugin **no interfiere** con otros plugins, incluidos los de muchas estrellas ampliamente instalados:
 

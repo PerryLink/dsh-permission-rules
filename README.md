@@ -6,13 +6,13 @@
 
 # dsh-permission-rules
 
-当前版本 `0.10.0`。
+当前版本 `0.10.1`。
 
 **把工具调用的裁决权拿回自己手里——每一条 allow / deny / ask 都写在 YAML 里，确定、即时、可审计。**
 
 面向 DeepSeek Harness 的 Claude Code 风格声明式权限中间件：规则裁决已知的，评审模型裁决未知的；另带一套 Codex 风格的进程级网络策略与本地代理，管住 shell 子进程的出站流量。
 
-最近一次核验：DeepSeek Harness `dsh-v0.3.0-rc.3`（2026-12-17）。
+最近一次核验：DeepSeek Harness `dsh-v0.3.0-rc.4`（2026-12-18）。
 
 [安装](#三步上手) · [配置](#配置) · [FAQ](#faq) · [简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
 
@@ -354,7 +354,7 @@ quotas:
 
 ## 与其他 DSH 插件的互操作性
 
-已用 **DSH `0.3.0-rc.3`** 核验与 2026-10-05 实测的高星插件集验证。
+已用 **DSH `0.3.0-rc.4`** 核验与 2026-10-05 实测的高星插件集验证。
 
 本插件**不干扰**其他插件，包括广泛安装的高星插件：
 

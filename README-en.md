@@ -6,13 +6,13 @@
 
 # dsh-permission-rules
 
-Current version `0.10.0`.
+Current version `0.10.1`.
 
 **Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.**
 
 A Claude Code-style declarative permission middleware for DeepSeek Harness: rules decide what is known, a reviewer model decides what is not; it also ships a Codex-style process-level network policy and a local proxy that govern shell-subprocess egress.
 
-Verified against DeepSeek Harness `dsh-v0.3.0-rc.3` test dependencies (2026-12-17); the hero screenshot was captured on rc.1.
+Verified against DeepSeek Harness `dsh-v0.3.0-rc.4` test dependencies (2026-12-18); the hero screenshot was captured on rc.1.
 
 [Install](#three-step-setup) · [Configuration](#configuration) · [FAQ](#faq) · [简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
 
@@ -354,7 +354,7 @@ No. Tool names are namespaced and no bare name is taken; the service keys `permi
 
 ## Interoperability with other DSH plugins
 
-Verified against **DSH `0.3.0-rc.3`** and the high-star plugin set surveyed on 2026-10-05.
+Verified against **DSH `0.3.0-rc.4`** and the high-star plugin set surveyed on 2026-10-05.
 
 This plugin **does not interfere** with other plugins, including the widely installed high-star ones:
 
