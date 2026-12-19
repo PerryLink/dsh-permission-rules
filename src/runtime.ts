@@ -50,6 +50,7 @@ import type { AuditQuota } from './events.ts'
 import { loadAppendPluginRecord, PLUGIN_RECORD_PREFIX, supportsPluginRecordAudit } from './plugin-record.ts'
 import type { AppendPluginRecord } from './plugin-record.ts'
 import { touchesProtectedPolicyFile } from './policy-files.ts'
+import { formatRuleLintReport, lintRules } from './policy-lint.ts'
 import { redactSecrets } from './redaction.ts'
 import { descriptorFor, effectsFor, validateToolDescriptor } from './tool-capabilities.ts'
 import type { ToolCapabilityDescriptor } from './tool-capabilities.ts'
@@ -2225,6 +2226,16 @@ export class PermissionRulesRuntime {
     if (verb === 'doctor') {
       if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
       return this.doctorCommand(invocation, cwd, prose)
+    }
+    if (verb === 'lint') {
+      if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
+      const loaded = this.rulesFor(cwd)
+      const findings = lintRules(loaded.compiled.rules)
+      const hasErrors = findings.some(item => item.severity === 'error')
+      return {
+        kind: hasErrors ? 'error' : 'success',
+        text: formatRuleLintReport(findings, loaded.compiled.rules.length),
+      }
     }
     if (verb === 'quotas') {
       if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }

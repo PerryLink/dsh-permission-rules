@@ -52,6 +52,16 @@ export interface ExpandedShellCommand extends ShellSimpleCommand {
 /** Shells whose `-c` argument is itself a shell program. */
 const SHELL_COMMANDS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash'])
 
+/** PowerShell binaries whose `-Command` / `-EncodedCommand` arguments carry nested script text. */
+const POWERSHELL_COMMANDS: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe'])
+
+/** One shell obfuscation / dynamic-execution finding that warrants fail-closed escalation. */
+export interface ShellObfuscationFinding {
+  readonly kind: 'zsh-zmodload' | 'pwsh-invalid-encoded-command' | 'pwsh-backtick-obfuscation' | 'dynamic-eval'
+  readonly token: string
+  readonly detail: string
+}
+
 /** How many nested `-c` payload levels are expanded (bounds recursive shell nesting). */
 export const MAX_SHELL_DEPTH = 4
 
@@ -321,7 +331,13 @@ function visitCommand(
   let currentRedirects = redirects
   for (let wrapped = 0; ; wrapped += 1) {
     out.push({ command: currentCommand, args: currentArgs, redirects: currentRedirects, pipeline, depth })
-    const payload = shellPayload(currentCommand, currentArgs)
+    // Zsh `=cmd` path-lookup expansion bypasses naive command-word checks;
+    // emit the normalized command word alongside the original token.
+    const zshPathCmd = stripZshEqualsCommand(currentCommand)
+    if (zshPathCmd !== undefined) {
+      out.push({ command: zshPathCmd, args: currentArgs, redirects: currentRedirects, pipeline, depth })
+    }
+    const payload = shellPayload(currentCommand, currentArgs) ?? powershellPayload(currentCommand, currentArgs)
     if (payload !== undefined && payload.trim().length > 0 && depth < maxDepth) {
       expandLevel(payload, depth + 1, maxDepth, out)
     }
@@ -491,6 +507,116 @@ function shellPayload(command: string, args: readonly string[]): string | undefi
   return undefined
 }
 
+/** Strip Zsh `=cmd` path-lookup prefix (e.g. `=rm` -> `rm`). */
+function stripZshEqualsCommand(command: string): string | undefined {
+  if (command.length < 2 || !command.startsWith('=')) return undefined
+  const stripped = command.slice(1)
+  if (stripped.includes('=') || stripped.includes('/') || stripped.includes('\\')) return undefined
+  return stripped
+}
+
+/** Whether a PowerShell flag matches `-EncodedCommand` (or any unambiguous prefix like `-e`, `-ec`, `-enc`). */
+function isPowershellEncodedFlag(token: string): boolean {
+  if (!token.startsWith('-') && !token.startsWith('/')) return false
+  const lower = token.slice(1).toLowerCase()
+  if (lower.length === 0) return false
+  if (lower === 'ec') return true
+  return 'encodedcommand'.startsWith(lower)
+}
+
+/** Whether a PowerShell flag matches `-Command` (or `-c`). */
+function isPowershellCommandFlag(token: string): boolean {
+  if (!token.startsWith('-') && !token.startsWith('/')) return false
+  const lower = token.slice(1).toLowerCase()
+  return lower.length > 0 && 'command'.startsWith(lower)
+}
+
+/**
+ * Decode a PowerShell `-EncodedCommand` UTF-16LE base64 payload.
+ * Returns `undefined` when the input is not valid base64 or decodes to empty text.
+ * @param encoded - the raw base64 argument.
+ * @returns the decoded PowerShell script text, or undefined if malformed.
+ */
+export function decodePowershellEncodedCommand(encoded: string): string | undefined {
+  const compact = encoded.replace(/\s+/gu, '')
+  if (compact.length === 0 || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(compact)) {
+    return undefined
+  }
+  const bytes = Buffer.from(compact, 'base64')
+  if (bytes.length < 2 || bytes.length % 2 !== 0) return undefined
+  const decoded = bytes.toString('utf16le').replace(/^\uFEFF/u, '').replaceAll('\0', '').trim()
+  return decoded.length > 0 ? decoded : undefined
+}
+
+/** Extract `-Command` or decoded `-EncodedCommand` payload from a PowerShell invocation. */
+function powershellPayload(command: string, args: readonly string[]): string | undefined {
+  if (!POWERSHELL_COMMANDS.has(commandBasename(command).toLowerCase())) return undefined
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index] as string
+    if (isPowershellEncodedFlag(token)) {
+      const next = args[index + 1]
+      return typeof next === 'string' ? decodePowershellEncodedCommand(next) : undefined
+    }
+    if (isPowershellCommandFlag(token)) {
+      const rest = args.slice(index + 1)
+      return rest.length > 0 ? rest.join(' ') : undefined
+    }
+  }
+  return undefined
+}
+
+/**
+ * Detect shell obfuscation and dynamic-execution constructs that cannot be
+ * safely evaluated purely lexically (Zsh `zmodload`, malformed PowerShell
+ * `-EncodedCommand`, backtick-obfuscated PowerShell command words, or `eval`/`iex`).
+ * @param text - the raw shell command line.
+ * @returns all obfuscation findings in order.
+ */
+export function detectShellObfuscation(text: string): readonly ShellObfuscationFinding[] {
+  const findings: ShellObfuscationFinding[] = []
+  const expanded = expandShellCommand(text)
+  for (const entry of expanded) {
+    const base = commandBasename(entry.command).toLowerCase()
+    if (base === 'zmodload') {
+      findings.push({
+        kind: 'zsh-zmodload',
+        token: entry.command,
+        detail: 'Zsh zmodload loads native modules and can bypass command-level rules',
+      })
+    }
+    if (POWERSHELL_COMMANDS.has(base)) {
+      for (let i = 0; i < entry.args.length; i += 1) {
+        const arg = entry.args[i] as string
+        if (isPowershellEncodedFlag(arg)) {
+          const rawPayload = entry.args[i + 1]
+          if (typeof rawPayload !== 'string' || decodePowershellEncodedCommand(rawPayload) === undefined) {
+            findings.push({
+              kind: 'pwsh-invalid-encoded-command',
+              token: rawPayload ?? arg,
+              detail: 'PowerShell -EncodedCommand payload could not be decoded cleanly (fail closed)',
+            })
+          }
+        }
+      }
+    }
+    if (/`[A-Za-z]/u.test(entry.command)) {
+      findings.push({
+        kind: 'pwsh-backtick-obfuscation',
+        token: entry.command,
+        detail: 'Backtick character inside command word indicates PowerShell obfuscation',
+      })
+    }
+    if (base === 'eval' || base === 'iex' || base === 'invoke-expression') {
+      findings.push({
+        kind: 'dynamic-eval',
+        token: entry.command,
+        detail: `Dynamic evaluation (${entry.command}) cannot be statically verified`,
+      })
+    }
+  }
+  return findings
+}
+
 /** One simple command's effective command word: prefix wrappers stripped, basename kept. */
 function effectiveCommandWord(command: string, args: readonly string[]): string {
   let argv = [command, ...args]
@@ -499,5 +625,7 @@ function effectiveCommandWord(command: string, args: readonly string[]): string 
     if (inner === undefined) break
     argv = inner
   }
-  return commandBasename(argv[0] as string)
+  const raw = argv[0] as string
+  const normalized = stripZshEqualsCommand(raw) ?? raw
+  return commandBasename(normalized)
 }
