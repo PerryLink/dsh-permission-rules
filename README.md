@@ -6,7 +6,7 @@
 
 # dsh-permission-rules
 
-当前版本 `0.10.1`。
+当前版本 `0.10.2`。
 
 **把工具调用的裁决权拿回自己手里——每一条 allow / deny / ask 都写在 YAML 里，确定、即时、可审计。**
 
@@ -338,6 +338,7 @@ quotas:
 
 - **权限**：workshop 清单声明 `files:read`、`files:watch`、`files:write`、`session:append` 与 `network:outbound`。`ask` 决策走官方审批接缝——不重实现、不绕过。代理层 `ask` 在可归属时也使用同一审批接缝。
 - **数据**：规则文件从磁盘读取；常规裁决不写策略文件本身。用户可见写面是设置页编辑器/「放行」动作、`/rules profile` 与 grant 状态（`statePath`），以及可选的 `auditLedgerPath`。无模型调用、无评审子代理。
+- **遥测**：无。本插件不添加分析、遥测、广告或托管账户，也不向 PerryLink 发送任何数据；可选的 JSONL 账本与会话审计行都留在本地。声明的 `network:outbound` 权限用于插件本地策略代理代表子进程建立的出站连接，而不是连接 PerryLink 服务。
 - **会话日志**：审计行只写日志，带 `ignorable: true`；0.3.x 上是 `plugin:dsh-permission-rules/decision`，更早的 marker-aware 宿主上是 `permissionRules/decision`。可选 JSONL 账本独立于两者。
 
 ## 已知限制
@@ -378,6 +379,17 @@ quotas:
 - 集成测试：`permissionRules/decision` → `approval/asked` → `autoReview/verdict` → `approval/decided`，评审者以脚本化 mock 替换。
 - 官方 harness 的 `never` 审批策略与每个失败关闭保证保持不变。
 
+### Trust Suite
+
+`dsh-permission-rules` 是 PerryLink Trust Suite 的策略层：
+
+- [dsh-auto-review](https://github.com/PerryLink/dsh-auto-review)：在审批接缝上以只读第二模型回答本插件的 `ask`（或委托给人）。
+- [dsh-audit-log](https://github.com/PerryLink/dsh-audit-log)：只追加的哈希链审计日志；开启 `autoIngest` 时记录本插件的 `permissionRules/decision` 与 `permissionRules/network` 事件，供校验与导出。
+- [dsh-review-inbox](https://github.com/PerryLink/dsh-review-inbox)：面向权限规则 ask 与 auto-review fallback 的本地人工例外队列；解决条目只记录人的决定，不会重放或批准调用。
+- [dsh-review-lenses](https://github.com/PerryLink/dsh-review-lenses)：面向变更的审查视图滤镜（SQL 迁移、密钥泄露、IaC 风险、API 破坏）；是规则裁决的补充，不作为裁决输入。
+
+闭环：本插件产出 `ask` → `dsh-auto-review`（或人）裁决 → `dsh-review-inbox` 保留未决例外 → `dsh-audit-log` 保存证据链。各包独立安装且均为可选；本插件不导入、不启动也不依赖它们，这些链接不表示已完成经过认证的 GUI 端到端测试。
+
 ## 会话日志修复
 
 在 `ignorable` 标记出现之前写入的会话日志可能被较新 harness 构建拒绝（`SessionFormatUnsupportedError`）。随附的 `scripts/repair-session-logs.mjs` 仅重写目标审计行以携带 `ignorable: true`，保帧、带备份：
@@ -398,7 +410,7 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 
 | 维度 | 状态 |
 |---|---|
-| Harness | DeepSeek Harness `0.3.0` 线（兼容 rc.2）：live `.volatile()` 配置、能力探测的审计接缝、0.3.x 插件记录审计与可选的独立 JSONL 账本。更早的 0.3 前宿主保留 marker 感知回退与既有日志迁移注意事项。 |
+| Harness | DeepSeek Harness `0.3.0` 线（已对照 `0.3.0-rc.4` 验证）：live `.volatile()` 配置、能力探测的审计接缝、0.3.x 插件记录审计与可选的独立 JSONL 账本。更早的 0.3 前宿主保留 marker 感知回退与既有日志迁移注意事项。 |
 | Node | `^24.22.3 \|\| >=26.13.1` |
 | Platforms | 全部（host + Web 设置客户端） |
 | Model | 任意（deny/ask 原因经工具结果呈现） |

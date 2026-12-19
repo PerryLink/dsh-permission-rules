@@ -6,7 +6,7 @@
 
 # dsh-permission-rules
 
-Current version `0.10.1`.
+Current version `0.10.2`.
 
 **Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.**
 
@@ -338,6 +338,7 @@ No. Tool names are namespaced and no bare name is taken; the service keys `permi
 
 - **Permissions**: declares `files:read`, `files:watch`, `files:write`, `session:append`, and `network:outbound` in its workshop manifest. `ask` decisions ride the official approval seam — nothing is re-implemented or bypassed. A proxy-level `ask` uses the same seam when the connection can be attributed.
 - **Data**: rule files are read from disk; normal adjudication writes no rule data to the policy files. User-facing write surfaces are the settings-page editor/"Allow" action, `/rules profile` + grant state (`statePath`), and the optional `auditLedgerPath`. No model calls, no reviewer subagents.
+- **Telemetry**: none. The plugin adds no analytics, telemetry, advertising or hosted account, and sends no data to PerryLink; the optional JSONL ledger and session audit rows stay local. The declared `network:outbound` permission covers outbound connections made through the plugin's local policy proxy on behalf of subprocesses, not a PerryLink service.
 - **Session log**: audit rows are log-only, with `ignorable: true`. On the 0.3.x line they are `plugin:dsh-permission-rules/decision`; on older marker-aware hosts they are `permissionRules/decision`. The optional JSONL ledger is independent of both.
 
 ## Known limitations
@@ -378,6 +379,17 @@ Static evidence: `dsh-plugin-doctor` K10–K13 report `pass` for every check on 
 - Integration-tested: `permissionRules/decision` → `approval/asked` → `autoReview/verdict` → `approval/decided`, with the reviewer replaced by a scripted mock.
 - The `never` approval policy and every fail-closed guarantee of the official harness stay untouched.
 
+### Trust Suite
+
+`dsh-permission-rules` is the policy layer of the PerryLink Trust Suite:
+
+- [dsh-auto-review](https://github.com/PerryLink/dsh-auto-review) answers this plugin's `ask` decisions on the approval seam with a read-only second model (or delegates to a human).
+- [dsh-audit-log](https://github.com/PerryLink/dsh-audit-log) — append-only hash-chained audit log; with `autoIngest` it records this plugin's `permissionRules/decision` and `permissionRules/network` events for verification and export.
+- [dsh-review-inbox](https://github.com/PerryLink/dsh-review-inbox) — local human-exception queue for permission-rule asks and auto-review fallbacks; resolving an item records a human decision and does not replay or approve the call.
+- [dsh-review-lenses](https://github.com/PerryLink/dsh-review-lenses) — review-view lenses for changes (SQL migration, secret leak, IaC risk, API break); complementary to rule adjudication, not an input to it.
+
+The loop is: this plugin emits `ask` → `dsh-auto-review` (or a human) decides → `dsh-review-inbox` keeps open exceptions → `dsh-audit-log` stores the evidence chain. Each package is independently installable and optional; this plugin does not import, start or require them, and these links do not claim a certified end-to-end GUI test.
+
 ## Session log repair
 
 Session logs written before the `ignorable` marker existed can be refused by newer harness builds (`SessionFormatUnsupportedError`). The shipped `scripts/repair-session-logs.mjs` rewrites only the targeted audit rows to carry `ignorable: true`, frame-preserving, with backups:
@@ -398,7 +410,7 @@ node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 
 | Surface | Status |
 |---|---|
-| Harness | DeepSeek Harness `0.3.0` line (rc.2-compatible): live `.volatile()` config, capability-probed audit sink, 0.3.x plugin-record audit plus an optional independent JSONL ledger. Pre-0.3 hosts keep the marker-aware fallback and the documented migration caveats. |
+| Harness | DeepSeek Harness `0.3.0` line (verified against `0.3.0-rc.4`): live `.volatile()` config, capability-probed audit sink, 0.3.x plugin-record audit plus an optional independent JSONL ledger. Pre-0.3 hosts keep the marker-aware fallback and the documented migration caveats. |
 | Node | `^24.22.3 \|\| >=26.13.1` |
 | Platforms | All (host + web settings client) |
 | Model | Any (deny/ask reasons surface through tool results) |

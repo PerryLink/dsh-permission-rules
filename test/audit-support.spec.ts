@@ -118,7 +118,7 @@ describe('audit host-capability degradation', () => {
 
   it('an unmarked 0.3.0-alpha.1 peer writes NO audit row: the version pre-check fires before the first append', async () => {
     const cwd = tempWorkspace()
-    // The pinned dev peer is now 0.3.0-rc.3, so simulate the published
+    // The pinned dev peer is now 0.3.0-rc.4, so simulate the published
     // 0.3.0-alpha.1 line through the peer-version seam. That line's
     // Session.append accepts the third argument and silently drops it, which
     // is exactly the host the pre-check must classify as unmarked.

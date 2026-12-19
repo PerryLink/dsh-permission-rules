@@ -1,6 +1,6 @@
 /**
  * Shared test harness: real Cordis Context + real Session/Commands/
- * SessionProjectionRegistry/ApprovalService from the pinned `0.3.0-rc.3` dev
+ * SessionProjectionRegistry/ApprovalService from the pinned `0.3.0-rc.4` dev
  * peers, scripted subagent/tools mocks for the dsh-auto-review integration,
  * and a minimal fake Agent.
  * @module dsh-permission-rules/test/harness
