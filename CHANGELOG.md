@@ -410,6 +410,11 @@
 
 # Changelog
 
+
+## v0.10.3 - 2026-12-20
+
+- Add v2 modules, tests and main-entry wiring.
+
 ## v0.8.5 - 2026-11-22
 
 - Compatibility: declare DeepSeek Harness 0.2.3-alpha.1 support (>=0.2.3-0 <0.3.0-0 in engines.dsh and every @deepseek-ai/dsh-* peer range) and refresh README verification stamps.
