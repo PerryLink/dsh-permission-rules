@@ -1,12 +1,12 @@
 {
   "name": "dsh-permission-rules",
-  "version": "0.10.3",
+  "version": "0.10.4",
   "description": "Declarative permission rules and process-level network policy for DeepSeek Harness: ordered allow/deny/ask tool & network matching, built-in local HTTP/CONNECT proxy for shell traffic, HMR rule reload, session-log audit, and a Settings rule editor.",
   "private": false,
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
-  "icon": "./icon.svg",
+  "icon": "icon.svg",
   "exports": {
     ".": {
       "types": "./lib/types/index.d.ts",
@@ -244,6 +244,5 @@
   "funding": {
     "type": "individual",
     "url": "https://github.com/sponsors/PerryLink"
-  },
-  "icon": "icon.svg"
+  }
 }
