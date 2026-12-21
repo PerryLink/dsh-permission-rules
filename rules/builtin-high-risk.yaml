@@ -14,19 +14,19 @@
 rules:
   # --- Destructive filesystem commands -----------------------------------
 
-  # rm -rf / (and -fr) — recursive + force wipe of the filesystem root.
+  # rm -rf with root target (and -fr) — recursive + force wipe of the filesystem root.
   - match:
       tools: [bash, pwsh]
       argv: { command: "rm", args: ["-rf", "/"] }
     action: deny
-    reason: "rm -rf / wipes the filesystem root and is blocked"
+    reason: "rm -rf \/ wipes the filesystem root and is blocked"
     tags: [builtin, destructive, root]
 
   - match:
       tools: [bash, pwsh]
       argv: { command: "rm", args: ["-fr", "/"] }
     action: deny
-    reason: "rm -fr / wipes the filesystem root and is blocked"
+    reason: "rm -fr \/ wipes the filesystem root and is blocked"
     tags: [builtin, destructive, root]
 
   - match:
@@ -118,7 +118,7 @@ rules:
 
   # --- Remote-code-execution patterns (raw string signatures) -------------
 
-  # curl|sh / curl|bash / wget|sh / wget|bash — download-and-execute.
+  # curl, wget piped into sh/bash — download-and-execute.
   - match:
       tools: [bash, pwsh]
       argv:
