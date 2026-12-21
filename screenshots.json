@@ -14,12 +14,5 @@
       "Recent blocks: one row for http://blocked.invalid:80 (mode default, ask)",
       "Rule editor: 1027-char chain from ./.dsh/rules.yaml"
     ]
-  },
-  {
-    "path": "docs/assets/dsh-permission-rules-demo.gif",
-    "kind": "demo",
-    "alt": "Animated dsh-permission-rules terminal session",
-    "caption": "Illustrative mockup: The same run, assembled line by line.",
-    "illustrative": true
   }
 ]

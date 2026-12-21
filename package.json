@@ -6,6 +6,7 @@
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
+  "icon": "./icon.svg",
   "exports": {
     ".": {
       "types": "./lib/types/index.d.ts",
@@ -36,6 +37,7 @@
     "README-hi.md",
     "CHANGELOG.md",
     "LICENSE",
+    "PRIVACY.md",
     "locale/*.json",
     "icon.svg"
   ],
@@ -52,7 +54,17 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-settings"
       ]
-    }
+    },
+    "capabilities": [
+      "tools:observe",
+      "network:egress",
+      "sessions:write"
+    ],
+    "labels": [
+      "security",
+      "permissions",
+      "network-policy"
+    ]
   },
   "dshWorkshop": {
     "schema": "omdsh-workshop-package/v1",
