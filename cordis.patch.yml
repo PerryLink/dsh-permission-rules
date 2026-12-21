@@ -4,7 +4,7 @@
 # restate every key when overriding. Full schema and config vocabulary:
 # README.md and docs/rules-format.schema.json.
 - insert:
-    - id: permission-rules
+    - id: perrylink-permission-rules
       name: dsh-permission-rules
       config:
         # Rule file discovered per session cwd (<cwd>/.dsh/rules.yaml);
