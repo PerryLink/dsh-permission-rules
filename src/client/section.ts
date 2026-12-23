@@ -47,14 +47,14 @@ interface SourceOption {
 
 const HEADER: React.CSSProperties = { fontSize: 14, fontWeight: 700, margin: '16px 0 8px' }
 const ROW: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }
-const LABEL: React.CSSProperties = { fontSize: 13, color: 'var(--dsh-color-text-secondary, #666)', minWidth: 110 }
-const VALUE: React.CSSProperties = { fontSize: 13 }
+const LABEL: React.CSSProperties = { fontSize: 13, color: 'var(--dsw-alias-label-secondary, #666)', minWidth: 110 }
+const VALUE: React.CSSProperties = { fontSize: 13, color: 'var(--dsw-alias-label-primary, inherit)' }
 const MONO: React.CSSProperties = { fontFamily: 'var(--dsh-font-mono, monospace)', fontSize: 12 }
-const TEXTAREA: React.CSSProperties = { width: '100%', minHeight: 260, fontFamily: 'var(--dsh-font-mono, monospace)', fontSize: 12, whiteSpace: 'pre', overflow: 'auto' }
-const NOTICE_OK: React.CSSProperties = { fontSize: 13, color: 'var(--dsh-color-success, #1a7f37)' }
-const NOTICE_ERR: React.CSSProperties = { fontSize: 13, color: 'var(--dsh-color-error, #c62828)' }
+const TEXTAREA: React.CSSProperties = { width: '100%', minHeight: 260, fontFamily: 'var(--dsh-font-mono, monospace)', fontSize: 12, whiteSpace: 'pre', overflow: 'auto', background: 'var(--dsw-alias-bg-layer-1, transparent)', color: 'var(--dsw-alias-label-primary, inherit)', border: '1px solid var(--dsw-alias-border-l3, #ddd)', borderRadius: 6, padding: 8 }
+const NOTICE_OK: React.CSSProperties = { fontSize: 13, color: 'var(--dsw-alias-state-success-primary, #1a7f37)' }
+const NOTICE_ERR: React.CSSProperties = { fontSize: 13, color: 'var(--dsw-alias-state-error-primary, #c62828)' }
 const TABLE: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 12 }
-const CELL: React.CSSProperties = { borderBottom: '1px solid var(--dsh-color-border, #ddd)', padding: '4px 6px', textAlign: 'left', verticalAlign: 'top' }
+const CELL: React.CSSProperties = { borderBottom: '1px solid var(--dsw-alias-border-l2, #ddd)', padding: '4px 6px', textAlign: 'left', verticalAlign: 'top' }
 
 /** The stable identity of one block row (the same key the table uses). */
 function blockKey(block: NetworkBlockView): string {
