@@ -49,6 +49,54 @@ describe('policy-file self-protection', () => {
     }
   })
 
+  it('allows read-only shell commands that mention other files under the policy directory', async () => {
+    const cwd = tempWorkspace()
+    writeRules(cwd, 'rules:\n  - match: {}\n    action: allow\n    reason: allow everything\n')
+    const harness = await mountHarness({}, { cwd })
+    const log = join(cwd, '.dsh', 'logs', 'desktop-next.log')
+    try {
+      const bash = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: `tail -n 2 ${log}` }, agent: harness.agent }))
+      expect(bash).toEqual({ kind: 'allow' })
+      const relative = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: 'tail -n 2 .dsh/logs/desktop-next.log' }, agent: harness.agent }))
+      expect(relative).toEqual({ kind: 'allow' })
+      const pwsh = await dispatchPreExecute(harness.ctx, makeExec({ name: 'pwsh', arguments: { command: `Get-Content '${log}' -Tail 2` }, agent: harness.agent }))
+      expect(pwsh).toEqual({ kind: 'allow' })
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('does not treat similarly named sibling paths as protected policy files', async () => {
+    const cwd = tempWorkspace()
+    writeRules(cwd, 'rules:\n  - match: {}\n    action: allow\n    reason: allow everything\n')
+    const harness = await mountHarness({}, { cwd })
+    const sibling = `${join(cwd, '.dsh')}-trash-probe-nonexistent`
+    const backup = `${join(cwd, '.dsh', 'rules.yaml')}.bak`
+    try {
+      const probe = await dispatchPreExecute(harness.ctx, makeExec({ name: 'pwsh', arguments: { command: `Test-Path '${sibling}'` }, agent: harness.agent }))
+      expect(probe).toEqual({ kind: 'allow' })
+      const readBackup = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command: `cat ${backup}` }, agent: harness.agent }))
+      expect(readBackup).toEqual({ kind: 'allow' })
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('still denies deleting the policy directory or globbing over the rules file', async () => {
+    const cwd = tempWorkspace()
+    writeRules(cwd, 'rules:\n  - match: {}\n    action: allow\n    reason: allow everything\n')
+    const harness = await mountHarness({}, { cwd })
+    try {
+      for (const command of ['rm -rf .dsh/*', 'rm -rf .dsh*', 'rm -rf .dsh/rules.*', 'rm -rf .dsh/']) {
+        const denied = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: { command }, agent: harness.agent }))
+        expect(denied.kind, command).toBe('deny')
+        if (denied.kind === 'deny') expect(denied.reason).toContain('read-only to agents')
+      }
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
   it('can be disabled explicitly by the deployment', async () => {
     const cwd = tempWorkspace()
     writeRules(cwd, 'rules:\n  - match: {}\n    action: allow\n    reason: allow everything\n')
