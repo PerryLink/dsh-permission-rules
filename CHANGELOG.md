@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+- **Policy-file protection no longer refuses unrelated paths that only share the policy directory name.** Shell commands that read other files under `.dsh` (for example logs) or mention a `.dsh-*` sibling are allowed again; protected file paths now match on path-segment boundaries, while the policy directory itself and wildcard or traversal deletions stay guarded.
+
 ## v0.10.2 - 2026-12-19
 
 - Docs: add an explicit "Telemetry: none" statement to Permissions & data, add the Trust Suite closed-loop links (auto-review, audit-log, review-inbox, review-lenses), mark the harness row verified against 0.3.0-rc.4, and correct the compatibility doc and CI probe list to include rc.4.
