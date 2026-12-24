@@ -63,14 +63,14 @@ export async function apply(ctx: Context): Promise<void> {
   // can re-register the dictionaries.
   ctx.effect(() => locale.register(NS, { zh, en }), 'dsh-permission-rules: dictionaries')
 
-  // $mount registers the 'remote.permissionRules' namespace service and owns
+  // $mount registers the 'remote:permissionRules' namespace service and owns
   // its removal for this fiber's lifetime.
   await remote.$mount(PERMISSION_RULES_REMOTE)
 
-  ctx.inject(['remote.permissionRules'], (scope) => {
+  ctx.inject(['remote:permissionRules'], (scope) => {
     const t = locale.bind(NS)
     const getService = scope.get as unknown as (name: string) => unknown
-    const bridge = (getService.call(scope, 'remote:permissionRules') ?? scope.get('remote.permissionRules')) as {
+    const bridge = (getService.call(scope, 'remote:permissionRules') ?? scope.get('remote:permissionRules')) as {
       networkStatus: () => Promise<RemoteResult<PermissionRulesSnapshot>>
       rulesRead: (path: string) => Promise<RemoteResult<RulesReadResult>>
       rulesSave: (path: string, text: string) => Promise<RemoteResult<RulesSaveResult>>
