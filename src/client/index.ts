@@ -69,7 +69,8 @@ export async function apply(ctx: Context): Promise<void> {
 
   ctx.inject(['remote.permissionRules'], (scope) => {
     const t = locale.bind(NS)
-    const bridge = scope.get('remote.permissionRules') as {
+    const getService = scope.get as unknown as (name: string) => unknown
+    const bridge = (getService.call(scope, 'remote:permissionRules') ?? scope.get('remote.permissionRules')) as {
       networkStatus: () => Promise<RemoteResult<PermissionRulesSnapshot>>
       rulesRead: (path: string) => Promise<RemoteResult<RulesReadResult>>
       rulesSave: (path: string, text: string) => Promise<RemoteResult<RulesSaveResult>>
