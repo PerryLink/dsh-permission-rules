@@ -11,7 +11,7 @@
 面向 DeepSeek Harness 的 Claude Code 风格声明式权限中间件：在 `tools/pre-execute` 上按有序 YAML 规则裁决工具调用，并配单调拒绝 `ctx.tools.guard()` 与内置高危基线；另带一套 Codex 风格的进程级网络策略与本地 HTTP/CONNECT 代理，管束 shell 子进程出站流量。
 
 <!-- automd:compat -->
-> 兼容性：DSH `>=0.2.2-0 <0.4.0-0` · Node `^24.22.3 || >=26.13.1` · 协议 `Apache-2.0` · 最近核验 `dsh-v0.3.0-rc.4`（2026-12-18）
+> 兼容性：DSH `>=0.4.0-alpha.1 <0.5.0-0` · Node `^24.22.3 || >=26.13.1` · 协议 `Apache-2.0` · 最近核验 `dsh-v0.4.0-alpha.1`（2026-12-24）
 <!-- /automd:compat -->
 
 <!-- automd:npm-downloads -->
@@ -194,7 +194,7 @@ Invalid JSON arguments "{not json": the arguments must parse as JSON.
 
 | 维度 | 状态 |
 |---|---|
-| Harness | DeepSeek Harness `>=0.2.2-0 <0.4.0-0`（已对照 `dsh-v0.3.0-rc.4` 验证，2026-12-18） |
+| Harness | DeepSeek Harness `>=0.4.0-alpha.1 <0.5.0-0`（已对照 `dsh-v0.4.0-alpha.1` 验证，2026-12-18） |
 | Node | `^24.22.3 \|\| >=26.13.1` |
 | 平台 | 全平台（host + Web 设置客户端） |
 | 模型 | 任意 |

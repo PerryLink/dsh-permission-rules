@@ -11,7 +11,7 @@
 Middleware declarativo de permissões no estilo Claude Code para o DeepSeek Harness: avalia regras YAML ordenadas em `tools/pre-execute` respaldadas por um `ctx.tools.guard()` monotônico e linha de base imutável de alto risco, além de políticas de rede em nível de processo no estilo Codex via proxy HTTP/CONNECT local embutido para saída de subprocessos shell.
 
 <!-- automd:compat -->
-> Compatibilidade: DSH `>=0.2.2-0 <0.4.0-0` · Node `^24.22.3 || >=26.13.1` · Licença `Apache-2.0` · Última verificação `dsh-v0.3.0-rc.4` (2026-12-18)
+> Compatibilidade: DSH `>=0.4.0-alpha.1 <0.5.0-0` · Node `^24.22.3 || >=26.13.1` · Licença `Apache-2.0` · Última verificação `dsh-v0.4.0-alpha.1` (2026-12-24)
 <!-- /automd:compat -->
 
 <!-- automd:npm-downloads -->
@@ -194,7 +194,7 @@ Não. Não reivindica nomes genéricos de ferramentas, expõe apenas `permission
 
 | Dimensão | Status |
 |---|---|
-| Harness | DeepSeek Harness `>=0.2.2-0 <0.4.0-0` (verificado em `dsh-v0.3.0-rc.4`, 2026-12-18) |
+| Harness | DeepSeek Harness `>=0.4.0-alpha.1 <0.5.0-0` (verificado em `dsh-v0.4.0-alpha.1`, 2026-12-18) |
 | Node | `^24.22.3 \|\| >=26.13.1` |
 | Plataformas | Multiplataforma (host + cliente Web Settings) |
 | Modelo | Qualquer um |
