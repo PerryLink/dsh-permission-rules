@@ -207,7 +207,7 @@
     "@deepseek-ai/dsh-user-approval": "0.4.0-alpha.1",
     "@deepseek-ai/schemastery": "3.20.2-alpha.3",
     "@eslint/js": "^10.0.1",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^3.2.0",
     "dsh-auto-review": "file:vendor/dsh-auto-review-0.12.2.tgz",
     "eslint": "^10.8.1",
