@@ -45,8 +45,6 @@ dsh plugin --profile web add dsh-permission-rules
    ```sh
    # npm channel (recommended)
    dsh plugin --profile web add dsh-permission-rules
-   # 1024 store channel: npm i -g dsh1024, then
-   dsh1024 plugin --profile web add dsh-permission-rules
    # git channel (latest main)
    dsh plugin --profile web add github:PerryLink/dsh-permission-rules
    ```
@@ -69,6 +67,8 @@ dsh plugin --profile web add dsh-permission-rules
 
    ```sh
    dsh --profile web --dump-config | grep -A4 'id: permission-rules'
+   # Windows PowerShell
+   dsh --profile web --dump-config | Select-String -Pattern 'id: permission-rules' -Context 0,4
    # Dry-evaluate a hypothetical call without executing any tool:
    /rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
    # Uninstall: dsh plugin --profile web remove dsh-permission-rules

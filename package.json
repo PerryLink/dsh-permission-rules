@@ -56,7 +56,7 @@
       ]
     },
     "capabilities": [
-      "tools:observe",
+      "tools:register",
       "network:egress",
       "sessions:write"
     ],

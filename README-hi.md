@@ -45,8 +45,6 @@ dsh plugin --profile web add dsh-permission-rules
    ```sh
    # npm चैनल (अनुशंसित)
    dsh plugin --profile web add dsh-permission-rules
-   # 1024 स्टोर चैनल: npm i -g dsh1024, फिर
-   dsh1024 plugin --profile web add dsh-permission-rules
    # git चैनल (नवीनतम main)
    dsh plugin --profile web add github:PerryLink/dsh-permission-rules
    ```
@@ -69,6 +67,8 @@ dsh plugin --profile web add dsh-permission-rules
 
    ```sh
    dsh --profile web --dump-config | grep -A4 'id: permission-rules'
+   # Windows PowerShell
+   dsh --profile web --dump-config | Select-String 'id: permission-rules'
    # किसी टूल को चलाए बिना काल्पनिक कॉल का ड्राई-रन मूल्यांकन करें:
    /rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
    # अनइंस्टॉल: dsh plugin --profile web remove dsh-permission-rules

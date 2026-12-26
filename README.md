@@ -45,8 +45,6 @@ dsh plugin --profile web add dsh-permission-rules
    ```sh
    # npm 渠道（推荐）
    dsh plugin --profile web add dsh-permission-rules
-   # 1024 商店渠道：先 npm i -g dsh1024，再
-   dsh1024 plugin --profile web add dsh-permission-rules
    # git 渠道（最新 main）
    dsh plugin --profile web add github:PerryLink/dsh-permission-rules
    ```
@@ -69,6 +67,8 @@ dsh plugin --profile web add dsh-permission-rules
 
    ```sh
    dsh --profile web --dump-config | grep -A4 'id: permission-rules'
+   # Windows PowerShell
+   dsh --profile web --dump-config | Select-String -Pattern 'id: permission-rules' -Context 0,4
    # 会话内试跑假设调用（不执行工具）：
    /rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
    # 卸载：dsh plugin --profile web remove dsh-permission-rules
