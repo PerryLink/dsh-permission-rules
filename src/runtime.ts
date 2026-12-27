@@ -2892,8 +2892,12 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
   const resolved = resolveConfig(config)
   const runtime = new PermissionRulesRuntime(ctx, resolved)
   runtime.validateDeploymentFiles()
+  const fiberSignal = (ctx as { fiber?: { signal?: AbortSignal } }).fiber?.signal
   ctx.provide('permissionRulesRuntime', runtime)
-  ctx.on('tools/pre-execute', (exec, next) => runtime.preExecute(exec, next))
+  ctx.on('tools/pre-execute', (exec, next) => {
+    if (fiberSignal?.aborted) return next()
+    return runtime.preExecute(exec, next)
+  })
   // DSH 0.3.0 provides a monotonic guard after the extensible pre-execute
   // waterfall. Feature-detect it so older harness lines keep working; on
   // those lines the deny result remains subject to listener ordering, which
@@ -2906,6 +2910,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
     runtime.markGuardRegistered()
   }
   ctx.on('tools/post-execute', (exec, _result, next) => {
+    if (fiberSignal?.aborted) return next()
     runtime.unmarkShell(exec)
     return next()
   })
@@ -2933,6 +2938,7 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
     })
   })
   if (resolved.network.enabled) await runtime.attachNetworkProxy()
+  if (fiberSignal?.aborted) return
   ctx.inject(['systemPrompt'], (scope) => {
     const systemPrompt = scope.get('systemPrompt') as { context?: (entry: { name: string; order?: number; text: string }) => void } | undefined
     if (systemPrompt?.context === undefined) return
