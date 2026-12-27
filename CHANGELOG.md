@@ -1,3 +1,7 @@
+## v0.10.9 - 2026-12-28
+
+- Compatibility: fix DSH `0.4.0-rc.1` typecheck/CI gates and republish.
+
 ## v0.10.6 - 2026-12-24
 
 ### Changed
