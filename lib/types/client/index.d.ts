@@ -17,7 +17,7 @@ import type { Context } from '@deepseek-ai/cordis';
 export declare const NS = "settings.permissionRules";
 /** Plugin name: matches the package name, the graph row id, and the bundle id. */
 export declare const name = "dsh-permission-rules";
-/** Services the page reads; `remote.permissionRules` appears once this plugin mounts its contribution. */
+/** Services the page reads; the associated remote service appears once this plugin mounts its contribution. */
 export declare const inject: string[];
 /**
  * Browser plugin body: dictionaries, the Remote contribution mount, and

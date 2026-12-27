@@ -27,8 +27,23 @@ export const NS = 'settings.permissionRules'
 /** Plugin name: matches the package name, the graph row id, and the bundle id. */
 export const name = 'dsh-permission-rules'
 
-/** Services the page reads; `remote.permissionRules` appears once this plugin mounts its contribution. */
+/** Services the page reads; the associated remote service appears once this plugin mounts its contribution. */
 export const inject = ['slots', 'locale', 'remote']
+
+/**
+ * Associated service keys registered by `ctx.remote.$mount` across DSH host
+ * lines: Cordis 0.4.x uses colon associated keys (`remote:permissionRules`),
+ * while DSH 0.3.x uses dotted keys (`remote.permissionRules`). Cordis
+ * `inject()` suspends forever on a missing dependency, so the key must be
+ * probed rather than guessed.
+ */
+const REMOTE_SERVICE_KEYS = ['remote:permissionRules', 'remote.permissionRules'] as const
+
+/** Resolve whichever associated key the host actually registered. */
+function resolveRemoteServiceKey(ctx: Context): (typeof REMOTE_SERVICE_KEYS)[number] | undefined {
+  const getService = ctx.get as unknown as (name: string) => unknown
+  return REMOTE_SERVICE_KEYS.find(key => getService.call(ctx, key) !== undefined)
+}
 
 /** The locale registry face (structural; the real `ctx.locale` satisfies it). */
 interface LocaleLike {
@@ -63,14 +78,18 @@ export async function apply(ctx: Context): Promise<void> {
   // can re-register the dictionaries.
   ctx.effect(() => locale.register(NS, { zh, en }), 'dsh-permission-rules: dictionaries')
 
-  // $mount registers the 'remote:permissionRules' namespace service and owns
-  // its removal for this fiber's lifetime.
+  // $mount registers the associated namespace service and owns its removal
+  // for this fiber's lifetime. Probe the registered key before `ctx.inject`:
+  // an unknown key suspends the settings-section registration silently.
   await remote.$mount(PERMISSION_RULES_REMOTE)
 
-  ctx.inject(['remote:permissionRules'], (scope) => {
+  const serviceKey = resolveRemoteServiceKey(ctx)
+  if (serviceKey === undefined) return
+
+  ctx.inject([serviceKey], (scope) => {
     const t = locale.bind(NS)
     const getService = scope.get as unknown as (name: string) => unknown
-    const bridge = (getService.call(scope, 'remote:permissionRules') ?? scope.get('remote:permissionRules')) as {
+    const bridge = getService.call(scope, serviceKey) as {
       networkStatus: () => Promise<RemoteResult<PermissionRulesSnapshot>>
       rulesRead: (path: string) => Promise<RemoteResult<RulesReadResult>>
       rulesSave: (path: string, text: string) => Promise<RemoteResult<RulesSaveResult>>
