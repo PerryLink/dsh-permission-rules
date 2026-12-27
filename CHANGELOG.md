@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+- Probe the associated remote service key registered by `ctx.remote.$mount` before `ctx.inject`: Cordis 0.4.x uses `remote:permissionRules` while DSH 0.3.x uses `remote.permissionRules`. Previously the colon-only inject suspended forever on 0.3.x hosts, so the "Permission Rules" settings section never appeared and no error was logged.
+
 ## v0.10.6 - 2026-12-24
 
 ### Changed
