@@ -440,6 +440,10 @@
 - Compatibility: declare DeepSeek Harness 0.2.3-alpha.1 support (>=0.2.3-0 <0.3.0-0 in engines.dsh and every @deepseek-ai/dsh-* peer range) and refresh README verification stamps.
 
 
+## [0.10.8] - 2026-12-27
+
+- Compatibility: support DeepSeek Harness `0.4.0-rc.1` and Node `>=24.9.0 <25 || >=26.13.1`.
+
 ## [0.8.15] - 2026-12-13
 
 ### Added
