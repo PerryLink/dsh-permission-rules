@@ -10,6 +10,7 @@ allowBuilds:
 # minimum-release-age window; exclude the whole scope so installs resolve.
 minimumReleaseAgeExclude:
   - '@deepseek-ai/*'
+  - '@perrylink/dsh-core@0.1.0'
 verifyDepsBeforeRun: false
 # The 0.1.2-alpha host line declares transitive ranges like
 # `@deepseek-ai/dsh-sandbox@>=0.1.2 <0.2.0-0` that only prereleases satisfy,

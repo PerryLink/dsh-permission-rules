@@ -1,3 +1,7 @@
+## v0.11.0 - 2026-12-31
+
+- Feature: add Claude Code `settings.json` permission compiler and `/rules import-claude` command (`src/import-claude-command.ts`) to migrate external allow/deny/ask rules cleanly into `.dsh/rules.yaml`.
+
 ## v0.10.9 - 2026-12-28
 
 - Compatibility: fix DSH `0.4.0-rc.1` typecheck/CI gates and republish.

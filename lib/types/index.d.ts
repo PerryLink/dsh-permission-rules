@@ -36,4 +36,6 @@ export * from './redaction.js';
 export * from './quotas.js';
 export * from './policy-lint.js';
 export * from './policy-signature.js';
+export * from './import-claude-settings.js';
+export * from './import-claude-command.js';
 //# sourceMappingURL=index.d.ts.map

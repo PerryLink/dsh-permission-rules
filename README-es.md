@@ -32,7 +32,7 @@ dsh plugin --profile web add dsh-permission-rules
 
 ## Qué es
 
-`dsh-permission-rules` coloca una cadena ordenada de reglas YAML `allow` / `deny` / `ask` antes de cada llamada a herramienta en `tools/pre-execute` y registra un `ctx.tools.guard()` monótono para denegaciones. Las reglas deciden llamadas conocidas de forma determinista; las llamadas inciertas emiten `ask` hacia la costura oficial de aprobación (respondida por un humano o por `dsh-auto-review`). Un proxy HTTP/CONNECT local integrado gobierna las conexiones salientes de subprocesos shell bajo la misma cadena de reglas.
+`dsh-permission-rules` coloca una cadena ordenada de reglas YAML `allow` / `deny` / `ask` antes de cada llamada a herramienta en `tools/pre-execute` y registra un `ctx.tools.guard()` monótono para denegaciones. Las reglas deciden llamadas conocidas de forma determinista; las llamadas inciertas emiten `ask` hacia la costura oficial de aprobación (respondida por un humano o por `dsh-auto-review`). Un proxy HTTP/CONNECT local integrado gobierna las conexiones salientes de subprocesos shell bajo la misma cadena de reglas; desde `0.11.0`, añade un compilador de `settings.json` de Claude Code y el comando `/rules import-claude`.
 
 ![dsh-permission-rules architecture diagram showing tool calls and shell egress flowing into one ordered rule chain, splitting into tool verdicts and network outcomes, and landing in log-only audit events](docs/assets/dsh-permission-rules-flow-v5-light.svg)
 

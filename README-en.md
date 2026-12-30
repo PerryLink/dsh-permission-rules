@@ -32,7 +32,7 @@ dsh plugin --profile web add dsh-permission-rules
 
 ## What it is
 
-`dsh-permission-rules` places an ordered `allow` / `deny` / `ask` YAML rule chain ahead of every tool call on `tools/pre-execute` and registers a monotonic `ctx.tools.guard()` for denies. Rules decide known calls deterministically; uncertain calls emit `ask` into the official approval seam (answered by a human or `dsh-auto-review`). A built-in local HTTP/CONNECT proxy governs outbound shell subprocess connections under the same rule chain.
+`dsh-permission-rules` places an ordered `allow` / `deny` / `ask` YAML rule chain ahead of every tool call on `tools/pre-execute` and registers a monotonic `ctx.tools.guard()` for denies. Rules decide known calls deterministically; uncertain calls emit `ask` into the official approval seam (answered by a human or `dsh-auto-review`). A built-in local HTTP/CONNECT proxy governs outbound shell subprocess connections under the same rule chain; since `0.11.0`, it also includes a Claude Code `settings.json` rule compiler and `/rules import-claude` command.
 
 ![dsh-permission-rules architecture diagram showing tool calls and shell egress flowing into one ordered rule chain, splitting into tool verdicts and network outcomes, and landing in log-only audit events](docs/assets/dsh-permission-rules-flow-v5-light.svg)
 

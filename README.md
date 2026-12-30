@@ -37,7 +37,7 @@ dsh plugin --profile web add dsh-permission-rules
 
 ## 它是什么
 
-`dsh-permission-rules` 在 `tools/pre-execute` waterfall 上为每次工具调用前置有序的 `allow` / `deny` / `ask` 规则链，并额外注册单调拒绝 `ctx.tools.guard()`——确定、即时、可审计。规则裁决已知调用；不确定时产出 `ask` 交给官方审批接缝（由人类或 `dsh-auto-review` 作答）。同时内置本地 HTTP/CONNECT 代理治理 shell 子进程出站连接。
+`dsh-permission-rules` 在 `tools/pre-execute` waterfall 上为每次工具调用前置有序的 `allow` / `deny` / `ask` 规则链，并额外注册单调拒绝 `ctx.tools.guard()`——确定、即时、可审计。规则裁决已知调用；不确定时产出 `ask` 交给官方审批接缝（由人类或 `dsh-auto-review` 作答）。同时内置本地 HTTP/CONNECT 代理治理 shell 子进程出站连接；自 `0.11.0` 起新增 Claude Code `settings.json` 规则编译器与 `/rules import-claude` 导入命令。
 
 ![dsh-permission-rules 结构图：工具调用与 shell 出站两条通道汇入同一条有序规则链，分流为工具裁决与网络出口结果，底部为仅日志审计事件](docs/assets/dsh-permission-rules-flow-v5-light.svg)
 
