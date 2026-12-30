@@ -24,6 +24,7 @@ import type { Context } from '@deepseek-ai/cordis'
 // erased, so nothing is required at runtime — a host whose Loader predates the
 // event simply never emits it, and this plugin has nothing to reconcile then.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import { isFiberLive, registerSafeEffect } from '@perrylink/dsh-core/runtime/lifecycle'
 import { resolveConfig } from './config.ts'
 import type { LiveConfig, ResolvedConfig } from './config.ts'
 import type { PermissionRulesRuntime } from './runtime.ts'
@@ -46,15 +47,13 @@ interface SettingsLike {
  */
 export function attachSettingsSection(ctx: Context, runtime: PermissionRulesRuntime, config: LiveConfig): void {
   ctx.inject(['settings'], (scope) => {
-    const parentFiber = (ctx as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
-    const scopeFiber = (scope as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
-    if (parentFiber?.isDisposed || parentFiber?.signal?.aborted || scopeFiber?.isDisposed || scopeFiber?.signal?.aborted) return
+    if (!isFiberLive(ctx) || !isFiberLive(scope)) return
     const settings = scope.get('settings') as SettingsLike | undefined
     if (settings?.configure === undefined) return
     // The policy belongs to THIS plugin instance's fiber, and riding an effect
     // means a late-loading or replaced Settings service still picks it up and
     // an unload withdraws it.
-    scope.effect(() => settings.configure({ auto: false }, ctx.fiber))
+    registerSafeEffect(scope, () => settings.configure({ auto: false }, ctx.fiber))
   })
 
   // LAZY on purpose: `resolveConfig` unwraps the references on every call, so
@@ -71,8 +70,7 @@ export function attachSettingsSection(ctx: Context, runtime: PermissionRulesRunt
   // work at all.
   let previous = resolveConfig(config)
   ctx.on('loader/volatile-update', () => {
-    const updateFiber = (ctx as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
-    if (updateFiber?.isDisposed || updateFiber?.signal?.aborted) return
+    if (!isFiberLive(ctx)) return
     let next: ResolvedConfig
     try {
       next = resolveConfig(config)

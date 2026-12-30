@@ -54,7 +54,7 @@ export default defineConfig([
       // fallback carries no dep set.
       onlyBundle: ['zod'],
       alwaysBundle: ['zod'],
-      neverBundle: [/^node:/],
+      neverBundle: [/^node:/, /^@perrylink\/dsh-core(?:\/|$)/],
     },
   },
   {

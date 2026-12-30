@@ -22,6 +22,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { isFiberLive, registerSafeEffect } from '@perrylink/dsh-core/runtime/lifecycle'
 import { resolveConfig } from './config.ts'
 import type { LiveConfig, ResolvedConfig } from './config.ts'
 import type { CallId } from './call-id.ts'
@@ -2889,15 +2890,13 @@ declare module '@deepseek-ai/cordis' {
  * @param config - the Loader-delivered live plugin config.
  */
 export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
-  const fiber = (ctx as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
-  const fiberSignal = fiber?.signal
-  if (fiber?.isDisposed || fiberSignal?.aborted) return
+  if (!isFiberLive(ctx)) return
   const resolved = resolveConfig(config)
   const runtime = new PermissionRulesRuntime(ctx, resolved)
   runtime.validateDeploymentFiles()
   ctx.provide('permissionRulesRuntime', runtime)
   ctx.on('tools/pre-execute', (exec, next) => {
-    if (fiber?.isDisposed || fiberSignal?.aborted) return next()
+    if (!isFiberLive(ctx)) return next()
     return runtime.preExecute(exec, next)
   })
   // DSH 0.3.0 provides a monotonic guard after the extensible pre-execute
@@ -2908,11 +2907,11 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
     guard?: (guard: (exec: Readonly<ToolExecution>) => string | { reason: string; info?: unknown } | undefined) => () => void
   }
   if (typeof guardedTools.guard === 'function') {
-    ctx.effect(() => guardedTools.guard!(exec => runtime.guard(exec)), 'permission-rules monotonic guard')
+    registerSafeEffect(ctx, () => guardedTools.guard!(exec => runtime.guard(exec)), 'permission-rules monotonic guard')
     runtime.markGuardRegistered()
   }
   ctx.on('tools/post-execute', (exec, _result, next) => {
-    if (fiber?.isDisposed || fiberSignal?.aborted) return next()
+    if (!isFiberLive(ctx)) return next()
     runtime.unmarkShell(exec)
     return next()
   })
@@ -2931,10 +2930,9 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
   // the state is announced at startup instead of on the first dangerous call.
   runtime.startupNotice()
   ctx.inject(['sessions'], (scope) => {
-    const scopeFiber = (scope as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
-    if (fiber?.isDisposed || fiberSignal?.aborted || scopeFiber?.isDisposed || scopeFiber?.signal?.aborted) return
+    if (!isFiberLive(ctx) || !isFiberLive(scope)) return
     scope.on('session/created', (session) => {
-      if (fiber?.isDisposed || fiberSignal?.aborted || scopeFiber?.isDisposed || scopeFiber?.signal?.aborted) return
+      if (!isFiberLive(ctx) || !isFiberLive(scope)) return
       try {
         runtime.startupNotice(session.header.cwd ?? process.cwd())
       } catch {
@@ -2943,10 +2941,9 @@ export async function apply(ctx: Context, config: LiveConfig): Promise<void> {
     })
   })
   if (resolved.network.enabled) await runtime.attachNetworkProxy()
-  if (fiber?.isDisposed || fiberSignal?.aborted) return
+  if (!isFiberLive(ctx)) return
   ctx.inject(['systemPrompt'], (scope) => {
-    const scopeFiber = (scope as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
-    if (fiber?.isDisposed || fiberSignal?.aborted || scopeFiber?.isDisposed || scopeFiber?.signal?.aborted) return
+    if (!isFiberLive(ctx) || !isFiberLive(scope)) return
     const systemPrompt = scope.get('systemPrompt') as { context?: (entry: { name: string; order?: number; text: string }) => void } | undefined
     if (systemPrompt?.context === undefined) return
     systemPrompt.context({
