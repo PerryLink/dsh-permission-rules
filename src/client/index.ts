@@ -66,8 +66,12 @@ export async function apply(ctx: Context): Promise<void> {
   // $mount registers the 'remote:permissionRules' namespace service and owns
   // its removal for this fiber's lifetime.
   await remote.$mount(PERMISSION_RULES_REMOTE)
+  const parentFiber = (ctx as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
+  if (parentFiber?.isDisposed || parentFiber?.signal?.aborted) return
 
   ctx.inject(['remote:permissionRules'], (scope) => {
+    const scopeFiber = (scope as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
+    if (parentFiber?.isDisposed || parentFiber?.signal?.aborted || scopeFiber?.isDisposed || scopeFiber?.signal?.aborted) return
     const t = locale.bind(NS)
     const getService = scope.get as unknown as (name: string) => unknown
     const bridge = (getService.call(scope, 'remote:permissionRules') ?? scope.get('remote:permissionRules')) as {

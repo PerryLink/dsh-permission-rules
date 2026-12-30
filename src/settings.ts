@@ -46,6 +46,9 @@ interface SettingsLike {
  */
 export function attachSettingsSection(ctx: Context, runtime: PermissionRulesRuntime, config: LiveConfig): void {
   ctx.inject(['settings'], (scope) => {
+    const parentFiber = (ctx as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
+    const scopeFiber = (scope as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
+    if (parentFiber?.isDisposed || parentFiber?.signal?.aborted || scopeFiber?.isDisposed || scopeFiber?.signal?.aborted) return
     const settings = scope.get('settings') as SettingsLike | undefined
     if (settings?.configure === undefined) return
     // The policy belongs to THIS plugin instance's fiber, and riding an effect
@@ -68,6 +71,8 @@ export function attachSettingsSection(ctx: Context, runtime: PermissionRulesRunt
   // work at all.
   let previous = resolveConfig(config)
   ctx.on('loader/volatile-update', () => {
+    const updateFiber = (ctx as unknown as { fiber?: { isDisposed?: boolean; signal?: AbortSignal } }).fiber
+    if (updateFiber?.isDisposed || updateFiber?.signal?.aborted) return
     let next: ResolvedConfig
     try {
       next = resolveConfig(config)
