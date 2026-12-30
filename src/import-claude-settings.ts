@@ -322,7 +322,7 @@ export function compileClaudePermissionEntry(
 /**
  * Compile a Claude Code `.claude/settings.json` payload into a complete `.dsh/rules.yaml`
  * string while preserving `deny > ask > allow` evaluation order and extracting `hooks`
- * for downstream bridging by `dsh-agent-bridge`.
+ * for downstream bridging by `dsh-agent-graft`.
  */
 export function compileClaudeSettingsToDshYaml(settings: unknown): ClaudeSettingsCompileResult {
   const root =
