@@ -1,221 +1,114 @@
+<div align="center">
+
 # dsh-permission-rules
 
-[![npm version](https://img.shields.io/npm/v/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
-[![CI status](https://img.shields.io/github/actions/workflow/status/PerryLink/dsh-permission-rules/ci.yml?branch=main&label=CI&style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-3366CC?style=flat-square&labelColor=2B3245)](LICENSE)
-[![npm downloads](https://img.shields.io/npm/dm/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
-[![dshfind downloads](https://dshfind.com/api/badge/PerryLink/dsh-permission-rules?metric=downloads)](https://dshfind.com/plugins/PerryLink/dsh-permission-rules?ref=badge)
+**Middleware declarativo de regras de permissão e política de rede por processo para DeepSeek Harness**
 
-**Retome o controle das decisões de chamadas de ferramentas — cada regra `allow` / `deny` / `ask` vive em YAML: determinística, instantânea e auditável.**
+`DSH >=0.3.0-rc.4 <0.5.0-0` · `Node ^24.22.3 || >=26.13.1` · `Zero Native Deps` · `Apache-2.0`
 
-Middleware declarativo de permissões no estilo Claude Code para o DeepSeek Harness: avalia regras YAML ordenadas em `tools/pre-execute` respaldadas por um `ctx.tools.guard()` monotônico e linha de base imutável de alto risco, além de políticas de rede em nível de processo no estilo Codex via proxy HTTP/CONNECT local embutido para saída de subprocessos shell.
+[简体中文](README.md) · [English](README-en.md) · [繁體中文](README-zh-TW.md) · [日本語](README-ja.md) · [한국어](README-ko.md) · [हिन्दी](README-hi.md) · [Español](README-es.md) · **Português** · [Français](README-fr.md) · [Deutsch](README-de.md) · [Русский](README-ru.md)
+
+</div>
 
 <!-- automd:compat -->
-> Compatibilidade: DSH `>=0.4.0-rc.1 <0.5.0-0` · Node `^24.22.3 || >=26.13.1` · Licença `Apache-2.0` · Última verificação `dsh-v0.4.0-rc.1` (2026-12-24)
+> Compatibilidade: DSH `>=0.4.0-rc.1 <0.5.0-0` (alinhado com `0.4.1-alpha.1` e bloqueio monotônico `tools/pre-execute` / `ctx.tools.guard()` sob PTC `run_code`) · Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · Verificado em `dsh-v0.4.1-alpha.1` (2026-12-29)
 <!-- /automd:compat -->
 
 <!-- automd:npm-downloads -->
-> Downloads acumulados no npm: **37,239** (2026-08-14 a 2026-12-21, [API oficial](https://api.npmjs.org/downloads/point/2026-08-14:2026-12-21/dsh-permission-rules); contagem bruta do npm incl. CI/espelhos/bots)
+> Downloads acumulados no npm: **37,239** (2026-08-14 a 2026-12-21, números oficiais do npm)
 <!-- /automd:npm-downloads -->
 
-[简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
+## Problema e objetivo
 
-```sh
-dsh plugin --profile web add dsh-permission-rules
-```
+Confiar no prompt de sistema para impedir que um agente rode comandos destrutivos ou acesse domínios desconhecidos não é determinístico nem auditável. O `dsh-permission-rules` avalia uma cadeia ordenada em YAML (`allow` / `deny` / `ask`) em `tools/pre-execute`, reforçada com `ctx.tools.guard()` monotônico e linhas de base de alto risco; também inclui um proxy local HTTP/CONNECT para controlar o tráfego de saída de subprocessos shell e um editor `Settings → Permission Rules` na Web UI.
 
-![Real screenshot of dsh-permission-rules Settings → Permission Rules page in DeepSeek Harness Web UI showing whitelist network policy, local proxy port, a real ask intercept, and the rules.yaml editor](docs/assets/dsh-permission-rules-hero-real.png)
+- **Zero inchaço de contexto**: Não registra ferramentas extras no modelo nem injeta texto no prompt de sistema; avaliação em memória por primeira correspondência sem chamadas LLM.
+- **Antiofuscação e proteção loopback**: Inspeciona tokens `argv` de shell (incluindo substituição de comando `$(...)` e crases fora de aspas simples) e avalia o curto-circuito loopback antes de regras genéricas para IPv4, IPv6 e IPv4-mapped IPv6 (`::ffff:127.x.x.x` / `::ffff:7fxx:xxxx`).
+- **Bloqueio monotônico e autoproteção**: `deny` aplica-se de forma monotônica via `ctx.tools.guard()` sem poder ser contornado; linhas de base nativas são imutáveis por padrão (`builtin.immutable: true`) e arquivos de política/estado/auditoria são protegidos por `protectPolicyFiles`.
 
-*Captura real (2026-12-13, DSH `dsh-v0.3.0-rc.1` Web UI → Settings → Permission Rules): modo de rede whitelist, porta do proxy local, interceptação `ask` real e editor de regras `.dsh/rules.yaml`.*
+## Arquitetura e fluxo de dados
 
-*Plugin comunitário, sem afiliação com a DeepSeek. Repositório canônico: <https://github.com/PerryLink/dsh-permission-rules> ([espelho no Gitee](https://gitee.com/perrylink/dsh-permission-rules)).*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-flow-v5-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/dsh-permission-rules-flow-v5-light.svg">
+  <img alt="Arquitetura de duplo canal para regras de ferramentas e proxy de rede do dsh-permission-rules" src="docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%">
+</picture>
 
-## O que é
-
-`dsh-permission-rules` coloca uma cadeia ordenada de regras YAML `allow` / `deny` / `ask` antes de cada chamada de ferramenta em `tools/pre-execute` e registra um `ctx.tools.guard()` monotônico para negações. Regras decidem chamadas conhecidas de forma determinística; chamadas incertas emitem `ask` para a costura oficial de aprovação (respondida por um humano ou pelo `dsh-auto-review`). Um proxy HTTP/CONNECT local embutido governa conexões externas de subprocessos shell sob a mesma cadeia de regras; desde `0.11.0`, inclui um compilador de `settings.json` do Claude Code e o comando `/rules import-claude`.
-
-![dsh-permission-rules architecture diagram showing tool calls and shell egress flowing into one ordered rule chain, splitting into tool verdicts and network outcomes, and landing in log-only audit events](docs/assets/dsh-permission-rules-flow-v5-light.svg)
-
-*Arquitetura: chamadas de ferramentas e saída de shell entram em uma cadeia ordenada de primeira correspondência, dividindo-se em vereditos de ferramenta e resultados de rede gravados em eventos de auditoria somente-log e em um livro-razão JSONL opcional.*
+1. **Canal de decisão de ferramentas**: Cada chamada entra por `tools/pre-execute` na cadeia ordenada (primeira correspondência vence), combinando `tools`, `agents`, `params`, `paths`, `effects`, `profiles` e `when` para emitir `allow` (via `next()`), `deny` (bloqueio monotônico) ou `ask` (costura oficial de aprovação para humanos ou `dsh-auto-review`).
+2. **Canal de proxy de rede por processo**: Um proxy local HTTP/CONNECT controla conexões de saída de subprocessos shell nos modos `deny-all`, `whitelist`, `allow-all` e `auto`, com curto-circuito loopback, correspondência por `domains`/`ips`/`ports`/`schemes` e proxy upstream.
+3. **Hot reload, cotas e auditoria**: Chokidar monitora alterações nos arquivos de regras (isolando regras inválidas individuais), aplica `quotas` por ferramenta e registra cada decisão em eventos de auditoria e ledger JSONL opcional.
 
 ## Início rápido
 
-1. **Instalar** (npm recomendado; zero dependências nativas; reinicie o perfil para ativar):
+### 1. Instalar o plugin
 
-   ```sh
-   # Canal npm (recomendado)
-   dsh plugin --profile web add dsh-permission-rules
-   # Canal git (último main)
-   dsh plugin --profile web add github:PerryLink/dsh-permission-rules
-   ```
-
-2. **Escreva sua primeira regra** (`.dsh/rules.yaml` na raiz do projeto; a linha de base embutida de alto risco fica ativa mesmo sem arquivo personalizado):
-
-   ```yaml
-   # <project>/.dsh/rules.yaml
-   rules:
-     - match: { tools: [bash, pwsh], params: { command: "git push*" }, paths: ["**/secrets/**"] }
-       action: deny
-       reason: "No pushes from protected paths"
-
-     - match: { tools: [edit, write] }
-       action: ask
-       reason: "File writes need confirmation"
-   ```
-
-3. **Verificar e desinstalar**:
-
-   ```sh
-   dsh --profile web --dump-config | grep -A4 'id: permission-rules'
-   # Windows PowerShell
-   dsh --profile web --dump-config | Select-String 'id: permission-rules'
-   # Avalie em seco uma chamada hipotética sem executar nenhuma ferramenta:
-   /rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
-   # Desinstalar: dsh plugin --profile web remove dsh-permission-rules
-   ```
-
-### Sobrecarga em execução e resumo de permissões
-
-| Dimensão | Detalhes |
-|---|---|
-| Superfícies montadas | Zero ferramentas extras de modelo e zero injeção no system prompt (zero inchaço de contexto); registra o comando `/rules`, proxy HTTP/CONNECT local e `Settings → Permission Rules` |
-| Permissões declaradas | `files:read`, `files:watch`, `files:write`, `session:append`, `network:outbound` (proxy local de políticas para saída de subprocessos shell) |
-| Fronteira monotônica | Cascata `tools/pre-execute` + negação monotônica `ctx.tools.guard()`; linha de base imutável de alto risco por padrão; autoproteção para arquivos de política/estado/auditoria |
-| Rede e telemetria | Zero telemetria, zero envios de regras/logs, zero dependências nativas C++ — veja [PRIVACY.md](PRIVACY.md) |
-
-### Instalar pelo DSH Desktop Market
-
-Navegue por todos os plugins PerryLink no DSH Desktop Market: **Market → Sources → Add Source → cole** `https://perrylink-dsh-catalog.perrylink.workers.dev/catalog-source.json` **→ Select**. A instalação continua passando pela verificação de identidade npm e pela sua confirmação.
-
-## Recursos principais
-
-- **Vereditos determinísticos e negação monotônica**: `deny` bloqueia com motivo visível ao modelo; `ask` roteia para a costura oficial de aprovação; `allow` e ausências delegam estritamente via `next()`. Quando `ctx.tools.guard()` está disponível, negações não podem ser contornadas por listeners anteriores.
-- **Dimensões ricas de correspondência**: Globs de ferramentas (incluindo `mcp__*`), `agents` (`main` / `subagent` / `preset:*`), `params` (glob/regex/`!pattern`/`absent`), `paths` e `absolutePaths`, `effects` semânticos, `profiles` de sessão, condições de host `when` e tokenização `argv` de shell.
-- **Linha de base embutida imutável e autoridade de políticas**: Traz regras para comandos destrutivos, escalonamento, curl-pipe-sh e caminhos sensíveis com `builtin.immutable: true`; ignora regras `allow` de projetos não confiáveis por padrão (`projectRules: restrict-only`); protege arquivos de política, estado e livro-razão (`protectPolicyFiles: true`).
-- **Arquivos em camadas, cotas, hot reload e dry run**: Mesclagem opcional `searchUp`, auditoria dry-run `enforce: false`, `quotas` por ferramenta em memória, hot reload Chokidar com debounce (auto-polling no WSL) e isolamento de falhas por regra.
-
-### Sintaxe de regras e política de rede
-
-Veja [docs/rules-format.md](docs/rules-format.md) e o JSON Schema [docs/rules-format.schema.json](docs/rules-format.schema.json) para o vocabulário completo e as cinco linhas de base de segurança.
-
-A política de rede em nível de processo opera pelo proxy HTTP/CONNECT local embutido em quatro modos: `deny-all`, `whitelist`, `allow-all` e `auto` (acompanha o preset ativo do sandbox; mapeia o Auto Review oficial para `whitelist`). Suporta `domains`, `ips`, `ports` e `schemes`, encadeamento opcional `network.upstreamProxy` e liberação de host em um clique nas Configurações.
-
-### Comandos e exemplos
-
-`/rules` oferece `list`, `/rules reload`, `profile`, `grants`, `grant`, `revoke`, `doctor`, `quotas`, `network`, `/rules decisions` e `/rules test` (aceitando `--cwd`, `--env`, `--agent`, `--profile`, `--platform`, `--host`).
-
-Correspondência dry-run observada (`/rules test`):
-
-```text
-> /rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
-"bash" matches rule 1 (deny): 禁止 push 到受保护路径
+```bash
+dsh plugin --profile web add dsh-permission-rules
 ```
 
-Ramo de falha observado (argumentos JSON inválidos):
+### 2. Escrever a primeira regra (`.dsh/rules.yaml`)
 
-```text
-> /rules test bash {not json
-Invalid JSON arguments "{not json": the arguments must parse as JSON.
+```yaml
+rules:
+  - match: { tools: [bash, pwsh], params: { command: "git push*" }, paths: ["**/secrets/**"] }
+    action: deny
+    reason: "No pushes from protected paths"
+
+  - match: { tools: [edit, write] }
+    action: ask
+    reason: "File writes need confirmation"
 ```
+
+### 3. Simulação e subcomandos principais
+
+```bash
+# Testar uma chamada hipotética sem executar a ferramenta
+/rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
+
+# Recarregar regras / consultar decisões recentes / diagnosticar cobertura
+/rules reload
+/rules decisions
+/rules doctor
+```
+
+Também suporta `/rules list`, `/rules import-claude` (importa `settings.json` do Claude Code), `profile`, `grants`, `grant`, `revoke`, `quotas` e `network`. Remover: `dsh plugin --profile web remove dsh-permission-rules`.
+
+## Capacidades e limites de segurança
+
+| Área | Recursos principais e mecanismos de segurança |
+| :--- | :--- |
+| **Veredito ordenado em 3 estados** | `deny` monotônico, `ask` pela costura oficial de aprovação (Fail-Closed sem aprovador), delegação estrita via `next()` em `allow`/sem correspondência |
+| **Correspondência multidimensional** | Globs de ferramentas (`mcp__*`), `agents`, `params` (glob/regex/`!pattern`/`absent`), `paths`/`absolutePaths`, `effects`, `when` e detecção `argv`/substituição de comandos |
+| **Política de rede por processo** | Proxy local HTTP/CONNECT, curto-circuito loopback IPv4/IPv6/IPv4-mapped, discagem DNS Fail-Closed (502 se não resolver), liberação rápida em Configurações |
+| **Operação e interoperabilidade** | Hot reload Chokidar, modo simulação `enforce: false`, `quotas` por ferramenta, editor Web Settings; integração sem acoplamento com `dsh-auto-review`, `dsh-review-inbox` e `dsh-audit-log` |
+
+Veja a gramática em [docs/rules-format.md](docs/rules-format.md), privacidade em [PRIVACY.md](PRIVACY.md) e registros E2E em [VERIFICATION.md](VERIFICATION.md).
 
 ## Configuração
 
-Todas as configurações são campos `Config` do Schemastery marcados `.volatile()`, editáveis em `cordis.patch.yml` ou ao vivo em DSH Plugins Settings (alterações em porta do proxy, bind, injeção de env e `noProxy` religam imediatamente).
-
-Chaves mais usadas:
-
-| Chave | Padrão | Significado |
-|---|---|---|
-| `rulesFile` | `.dsh/rules.yaml` | Caminho do arquivo de regras (relativo ao cwd da sessão ou caminho global absoluto validado ao montar) |
-| `fallbackPath` | *(nenhum)* | Arquivo de regras reserva quando a descoberta no cwd não encontra nenhum |
-| `badFilePolicy` | `fail` | Política para erro de sintaxe de arquivo: `fail` explícito ou `ignore-with-warning` |
-| `maxRules` | `256` | Limite rígido do total de regras ativas na cadeia de fontes |
+| Chave | Padrão | Descrição |
+| :--- | :--- | :--- |
+| `rulesFile` | `.dsh/rules.yaml` | Caminho do arquivo de regras; caminhos relativos resolvem a partir do cwd da sessão, absolutos são validados globalmente |
+| `fallbackPath` | *(none)* | Caminho de fallback quando não há arquivo de regras no cwd da sessão |
+| `badFilePolicy` | `fail` | Política para arquivo corrompido: `fail` (erro imediato) ou `ignore-with-warning` (continuar com aviso) |
+| `maxRules` | `256` | Limite rígido de regras ativas na cadeia |
 | `patternMode` | `glob` | Sintaxe de padrões para `params`/`paths`/`when.env`: `glob` ou `regex` |
-| `watch` | `true` | Observação de arquivos Chokidar e hot reload |
-| `enforce` | `true` | `false` ativa modo dry-run: audita acertos `dryRun` deixando chamadas passarem |
+| `watch` | `true` | Ativar monitoramento Chokidar e recarga a quente |
+| `enforce` | `true` | `false` ativa modo simulação: audita correspondências `dryRun` permitindo a execução |
 | `language` | `en` | Idioma de saída do `/rules`: `en`, `zh`, `es`, `pt`, `hi` |
 
-Veja [docs/configuration.md](docs/configuration.md) para todas as **39 chaves de configuração**, o **guia de `quotas` por ferramenta** e o **guia de reparo de logs de sessão**.
+Consulte todas as **39 chaves de configuração**, `quotas` por ferramenta e reparo de logs antigos em [docs/configuration.md](docs/configuration.md).
 
-## Perguntas frequentes (FAQ)
+## Desenvolvimento e licença
 
-### Onde os arquivos de regras ficam armazenados e o plugin modifica meus arquivos?
+```bash
+# Executar verificação completa (lint, versão, typecheck, testes, sincronização 11 READMEs, cobertura, build e pack)
+pnpm run check
 
-A avaliação apenas lê `.dsh/rules.yaml` (ou `rulesFile`/`fallbackPath` configurados). Arquivos são gravados somente quando você salva explicitamente no editor de regras em Settings ou clica em Allow para um host bloqueado, passando pelo mesmo portão de validação.
-
-### O que acontece com `ask` se `dsh-auto-review` não estiver montado?
-
-`ask` segue pela costura oficial de aprovação para um aprovador humano; se nem `dsh-auto-review` nem um humano estiver disponível, o harness falha fechado. Este plugin nunca chama nenhum modelo por conta própria.
-
-### O proxy intercepta requisições externas do próprio host?
-
-Não. Variáveis de proxy injetadas governam subprocessos shell iniciados e consumidores que leem env; o `fetch` do host usa o dispatcher undici pré-inicializado do launcher.
-
-### Qual é a sobrecarga de desempenho no caminho crítico?
-
-A avaliação é uma varredura em memória de primeira correspondência com zero chamadas de modelo ou rede; defina `audit: hits` para omitir linhas de auditoria passthrough.
-
-### Haverá conflito com outros plugins?
-
-Não. Não reivindica nomes genéricos de ferramentas, expõe apenas `permissionRules` e `permissionRulesRuntime`, e delega `allow`/passthrough estritamente via `next()`.
-
-## Limites de segurança
-
-- **Política, não kernel**: A avaliação roda antes da execução (janela TOCTOU); isolamento forte continua dependendo do sandbox do SO do host.
-- **Sem revisor embutido**: Emitir `ask` é onde este plugin para — zero subagentes ou chamadas LLM.
-- **Não altera o sandbox do SO**: A aplicação do sandbox pertence à costura de sandbox do host.
-- **Falha explícita em configuração inválida**: Campos YAML desconhecidos, ações inválidas e padrões incorretos falham ao carregar.
-- **Limites de backtracking e discagem fail-closed**: `maxGlobStars` limita expansão glob, verificações estruturais protegem regexes e o proxy disca apenas endereços resolvidos do veredito (502 para hostnames não resolvidos).
-
-## Permissões e dados
-
-- **Permissões declaradas**: `files:read`, `files:watch`, `files:write`, `session:append`, `network:outbound` (usado somente pelo proxy local de subprocessos, nunca para contatar a PerryLink).
-- **Auditoria e armazenamento**: Eventos de auditoria somente-log (`plugin:dsh-permission-rules/decision` na 0.3.x), `auditLedgerPath` opcional somente anexação e `statePath` por usuário para perfis de sessão e concessões.
-- **Telemetria**: Nenhuma — veja [PRIVACY.md](PRIVACY.md).
-
-## Limitações conhecidas
-
-- **Logs de auditoria do host pré-marcador**: Repare logs legados com `scripts/repair-session-logs.mjs` (veja [docs/configuration.md](docs/configuration.md)).
-- **Caminhos heurísticos e globs conservadores**: A extração de caminhos inspeciona chaves documentadas de parâmetros salvo quando a ferramenta fornece um descritor; globs omitem expansão de chaves.
-- **Escopo de cobertura do proxy**: `fetch` do host, efeitos diretos de rede PTC, tráfego de navegador/MCP e exec-hosts remotos ficam fora do proxy local (`/rules doctor` lista essas lacunas explicitamente).
-- **Atribuição TCP em sessões concorrentes**: Quando múltiplas sessões têm shells ativos, o proxy aplica a interseção mais restrita e rejeita `ask` em nível de proxy.
-- **Sem motor de rastreamento de contaminação de conteúdo**: Bloqueios de rede armazenados redigem formatos comuns de segredos, sem rastreamento de fluxo de dados entre chamadas.
-
-## Interoperabilidade
-
-- **Zero colisões de namespace ou rotas**: Expõe apenas `permissionRules` e `permissionRulesRuntime`, não registra slots de cliente nem prefixos `webServer`, e restaura variáveis de proxy `process.env` ao descarregar (`network.injectEnv: false` desativa injeção).
-- **Coexistência em cascata e checagens estáticas**: Delega `tools/pre-execute` e `tools/post-execute` via `next()` junto com `cc-safety-net`; `dsh-plugin-doctor` K10–K13 todos `pass`.
-
-### Trust Suite
-
-`dsh-permission-rules` é a camada de políticas da PerryLink Trust Suite, compondo sem acoplamento de código com [dsh-auto-review](https://github.com/PerryLink/dsh-auto-review) (responde `ask`), [dsh-review-inbox](https://github.com/PerryLink/dsh-review-inbox) (fila de exceções humanas), [dsh-audit-log](https://github.com/PerryLink/dsh-audit-log) (log de auditoria encadeado por hash) e [dsh-review-lenses](https://github.com/PerryLink/dsh-review-lenses) (filtros de revisão). Cada pacote é instalado de forma independente e opcional.
-
-## Compatibilidade
-
-| Dimensão | Status |
-|---|---|
-| Harness | DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0` (verificado em `dsh-v0.4.0-rc.1`, 2026-12-18) |
-| Node | `^24.22.3 \|\| >=26.13.1` |
-| Plataformas | Multiplataforma (host + cliente Web Settings) |
-| Modelo | Qualquer um |
-
-## Desenvolvimento e ecossistema
-
-```sh
-pnpm install
-pnpm run typecheck && pnpm run lint
-pnpm test && pnpm run test:coverage
-pnpm run build && pnpm run pack:check
-node scripts/check-readme-sync.mjs
+# Executar apenas a verificação de sincronização dos 11 READMEs
+pnpm run check:readmes
 ```
 
-Registros de verificação headless ponta a ponta ficam em [VERIFICATION.md](VERIFICATION.md).
-
-- Espelhos e distribuição: [Espelho Gitee](https://gitee.com/perrylink/dsh-permission-rules) · [Página dshfind](https://dshfind.com/plugins/PerryLink/dsh-permission-rules) · [DSH Market](https://dsh.market/) · `dsh1024` ([deepseek1024.com](https://deepseek1024.com))
-- Qualidade e guia: [OpenSSF Scorecard](https://securityscorecards.dev/viewer/?uri=github.com/PerryLink/dsh-permission-rules) · [dsh-plugin-doctor](https://github.com/PerryLink/dsh-plugin-doctor#verified-徽章) · [Guia de campo do ecossistema](https://perrylink.github.io/dsh-plugin-guide/)
-
-## Família e créditos
-
-Parte da família de plugins DeepSeek Harness da [PerryLink](https://github.com/PerryLink) — veja [docs/family.md](docs/family.md) para o catálogo completo. Agradecimentos a [@PerryLink](https://github.com/PerryLink), [@am-i-dead](https://github.com/am-i-dead), [@22xuan](https://github.com/22xuan), [@sjh9714](https://github.com/sjh9714), [@weipeng1999](https://github.com/weipeng1999), [@alexchenzl](https://github.com/alexchenzl), [@zl190](https://github.com/zl190) e [@cuohua](https://github.com/cuohua) pelas contribuições e relatos de issues.
-
-Licenciado sob [Apache License 2.0](LICENSE).
+- **Requisitos**: Node `^24.22.3 || >=26.13.1`, DSH `>=0.3.0-rc.4 <0.5.0-0`, `pnpm@11.28.5`
+- **Permissões declaradas**: `files:read`, `files:watch`, `files:write`, `session:append`, `network:outbound`
+- **Licença**: [Apache-2.0](LICENSE)

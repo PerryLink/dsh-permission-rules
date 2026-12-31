@@ -1,221 +1,114 @@
+<div align="center">
+
 # dsh-permission-rules
 
-[![npm version](https://img.shields.io/npm/v/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
-[![CI status](https://img.shields.io/github/actions/workflow/status/PerryLink/dsh-permission-rules/ci.yml?branch=main&label=CI&style=flat-square&labelColor=2B3245)](https://github.com/PerryLink/dsh-permission-rules/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-3366CC?style=flat-square&labelColor=2B3245)](LICENSE)
-[![npm downloads](https://img.shields.io/npm/dm/dsh-permission-rules?style=flat-square&labelColor=2B3245&color=CB3837)](https://www.npmjs.com/package/dsh-permission-rules)
-[![dshfind downloads](https://dshfind.com/api/badge/PerryLink/dsh-permission-rules?metric=downloads)](https://dshfind.com/plugins/PerryLink/dsh-permission-rules?ref=badge)
+**DeepSeek Harness के लिए डिक्लेरेटिव अनुमति नियम और प्रोसेस-स्तरीय नेटवर्क पॉलिसी मिडलवेयर**
 
-**टूल-कॉल निर्णयों का नियंत्रण अपने हाथों में वापस लें — हर `allow` / `deny` / `ask` नियम YAML में रहता है: निर्धारक, त्वरित और ऑडिट योग्य।**
+`DSH >=0.3.0-rc.4 <0.5.0-0` · `Node ^24.22.3 || >=26.13.1` · `Zero Native Deps` · `Apache-2.0`
 
-DeepSeek Harness के लिए Claude Code-शैली का घोषणात्मक अनुमति मिडलवेयर: मोनोटोनिक `ctx.tools.guard()` और अपरिवर्तनीय उच्च-जोखिम बेसलाइन के समर्थन के साथ `tools/pre-execute` पर क्रमबद्ध YAML नियमों का मूल्यांकन करता है, साथ ही शेल सबप्रोसेस बाहरी ट्रैफ़िक के लिए अंतर्निहित स्थानीय HTTP/CONNECT प्रॉक्सी के माध्यम से Codex-शैली की प्रक्रिया-स्तरीय नेटवर्क नीतियाँ लागू करता है।
+[简体中文](README.md) · [English](README-en.md) · [繁體中文](README-zh-TW.md) · [日本語](README-ja.md) · [한국어](README-ko.md) · **हिन्दी** · [Español](README-es.md) · [Português](README-pt.md) · [Français](README-fr.md) · [Deutsch](README-de.md) · [Русский](README-ru.md)
+
+</div>
 
 <!-- automd:compat -->
-> संगतता: DSH `>=0.4.0-rc.1 <0.5.0-0` · Node `^24.22.3 || >=26.13.1` · लाइसेंस `Apache-2.0` · अंतिम सत्यापन `dsh-v0.4.0-rc.1` (2026-12-24)
+> संगतता: DSH `>=0.4.0-rc.1 <0.5.0-0` (`0.4.1-alpha.1` और डिफ़ॉल्ट PTC `run_code` में मोनोटोनिक `tools/pre-execute` / `ctx.tools.guard()` के अनुकूल) · Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · सत्यापित `dsh-v0.4.1-alpha.1` (2026-12-29)
 <!-- /automd:compat -->
 
 <!-- automd:npm-downloads -->
-> npm कुल डाउनलोड: **37,239** (2026-08-14 से 2026-12-21, [आधिकारिक API](https://api.npmjs.org/downloads/point/2026-08-14:2026-12-21/dsh-permission-rules); npm आधिकारिक गणना, CI/मिरर/बॉट सहित)
+> कुल npm डाउनलोड: **37,239** (2026-08-14 से 2026-12-21, आधिकारिक npm आँकड़े)
 <!-- /automd:npm-downloads -->
 
-[简体中文](README.md) · [English](README-en.md) · [Español](README-es.md) · [Português](README-pt.md) · [हिन्दी](README-hi.md)
+## समस्या और उद्देश्य
 
-```sh
-dsh plugin --profile web add dsh-permission-rules
-```
+केवल सिस्टम प्रॉम्प्ट से एजेंट को खतरनाक कमांड या अनधिकृत नेटवर्क कॉल से रोकना न तो निश्चित है और न ही ऑडिट योग्य। `dsh-permission-rules` `tools/pre-execute` पर क्रमबद्ध YAML `allow` / `deny` / `ask` नियम श्रृंखला लागू करता है, मोनोटोनिक `ctx.tools.guard()` और अंतर्निहित उच्च-जोखिम बेसलाइन जोड़ता है, लोकल HTTP/CONNECT प्रॉक्सी से शेल उप-प्रक्रिया ट्रैफ़िक नियंत्रित करता है और Web UI में `Settings → Permission Rules` एडिटर देता है।
 
-![Real screenshot of dsh-permission-rules Settings → Permission Rules page in DeepSeek Harness Web UI showing whitelist network policy, local proxy port, a real ask intercept, and the rules.yaml editor](docs/assets/dsh-permission-rules-hero-real.png)
+- **शून्य कॉन्टेक्स्ट ब्लोट**: कोई अतिरिक्त मॉडल टूल या सिस्टम प्रॉम्प्ट नहीं जोड़ता; शुद्ध इन-मेमोरी फ़र्स्ट-मैच मूल्यांकन, शून्य LLM कॉल।
+- **एंटी-ऑब्फ़स्केशन और लूपबैक सुरक्षा**: शेल `argv` टोकन (अनकोटेड `$(...)` व बैकटिक कमांड सब्स्टिट्यूशन सहित) जाँचता है और IPv4 / IPv6 / IPv4-mapped IPv6 (`::ffff:127.x.x.x` / `::ffff:7fxx:xxxx`) लूपबैक शॉर्ट-सर्किट को सामान्य नियमों से पहले लागू करता है।
+- **मोनोटोनिक अस्वीकृति व आत्म-सुरक्षा**: `deny` `ctx.tools.guard()` द्वारा मोनोटोनिक रूप से लागू होता है; अंतर्निहित बेसलाइन डिफ़ॉल्ट रूप से अपरिवर्तनीय (`builtin.immutable: true`) और पॉलिसी/ऑडिट फ़ाइलें `protectPolicyFiles` द्वारा सुरक्षित हैं।
 
-*वास्तविक स्क्रीनशॉट (2026-12-13, DSH `dsh-v0.3.0-rc.1` Web UI → Settings → Permission Rules): व्हाइटलिस्ट नेटवर्क मोड, स्थानीय प्रॉक्सी पोर्ट, वास्तविक `ask` इंटरसेप्ट और `.dsh/rules.yaml` नियम एडिटर।*
+## आर्किटेक्चर और डेटा प्रवाह
 
-*कम्युनिटी प्लगइन, DeepSeek से संबद्ध नहीं। मुख्य रिपॉजिटरी: <https://github.com/PerryLink/dsh-permission-rules> ([Gitee मिरर](https://gitee.com/perrylink/dsh-permission-rules))।*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-permission-rules-flow-v5-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/dsh-permission-rules-flow-v5-light.svg">
+  <img alt="dsh-permission-rules दोहरे चैनल टूल और नेटवर्क पॉलिसी आर्किटेक्चर" src="docs/assets/dsh-permission-rules-flow-v5-light.svg" width="100%">
+</picture>
 
-## यह क्या है
-
-`dsh-permission-rules` `tools/pre-execute` पर हर टूल कॉल से पहले क्रमबद्ध `allow` / `deny` / `ask` YAML नियम श्रृंखला रखता है और अस्वीकृतियों के लिए मोनोटोनिक `ctx.tools.guard()` पंजीकृत करता है। नियम ज्ञात कॉल का निर्धारक निर्णय लेते हैं; अनिश्चित कॉल आधिकारिक अनुमोदन सीम में `ask` भेजते हैं (जिसका उत्तर मानव या `dsh-auto-review` देता है)। अंतर्निहित स्थानीय HTTP/CONNECT प्रॉक्सी उसी नियम श्रृंखला के तहत शेल सबप्रोसेस के बाहरी कनेक्शन नियंत्रित करता है; `0.11.0` से इसमें Claude Code `settings.json` नियम कंपाइलर और `/rules import-claude` कमांड भी शामिल हैं।
-
-![dsh-permission-rules architecture diagram showing tool calls and shell egress flowing into one ordered rule chain, splitting into tool verdicts and network outcomes, and landing in log-only audit events](docs/assets/dsh-permission-rules-flow-v5-light.svg)
-
-*आर्किटेक्चर: टूल कॉल और शेल बाहरी ट्रैफ़िक एक क्रमबद्ध प्रथम-मिलान नियम श्रृंखला में प्रवेश करते हैं, टूल निर्णयों और नेटवर्क परिणामों में विभाजित होते हैं, और लॉग-ओनली ऑडिट इवेंट व वैकल्पिक JSONL लेजर में दर्ज होते हैं।*
+1. **टूल निर्णय चैनल**: प्रत्येक कॉल `tools/pre-execute` से क्रमबद्ध नियम श्रृंखला में जाती है और `tools` / `agents` / `params` / `paths` / `effects` / `profiles` / `when` मिलान के आधार पर `allow` (`next()`), `deny` (मोनोटोनिक ब्लॉक) या `ask` (आधिकारिक अनुमोदन सीम) तय करती है।
+2. **प्रोसेस-स्तरीय नेटवर्क प्रॉक्सी**: लोकल HTTP/CONNECT प्रॉक्सी `deny-all`, `whitelist`, `allow-all` और `auto` मोड, लूपबैक शॉर्ट-सर्किट, `domains`/`ips`/`ports`/`schemes` मिलान व अपस्ट्रीम प्रॉक्सी चेनिंग से शेल ट्रैफ़िक नियंत्रित करता है।
+3. **हॉट रीलोड, कोटा और ऑडिट**: Chokidar नियम परिवर्तन पर हॉट रीलोड करता है (त्रुटिपूर्ण नियम अलग कर), प्रति-टूल `quotas` लागू करता है और सभी निर्णय ऑडिट लॉग व वैकल्पिक JSONL लेजर में सहेजता है।
 
 ## त्वरित शुरुआत
 
-1. **इंस्टॉल करें** (npm अनुशंसित; शून्य नेटिव निर्भरताएँ; सक्रिय करने के लिए प्रोफ़ाइल पुनरारंभ करें):
+### 1. प्लगइन इंस्टॉल करें
 
-   ```sh
-   # npm चैनल (अनुशंसित)
-   dsh plugin --profile web add dsh-permission-rules
-   # git चैनल (नवीनतम main)
-   dsh plugin --profile web add github:PerryLink/dsh-permission-rules
-   ```
-
-2. **अपना पहला नियम लिखें** (प्रोजेक्ट रूट में `.dsh/rules.yaml`; कस्टम फ़ाइल के बिना भी अंतर्निहित उच्च-जोखिम बेसलाइन सक्रिय रहती है):
-
-   ```yaml
-   # <project>/.dsh/rules.yaml
-   rules:
-     - match: { tools: [bash, pwsh], params: { command: "git push*" }, paths: ["**/secrets/**"] }
-       action: deny
-       reason: "No pushes from protected paths"
-
-     - match: { tools: [edit, write] }
-       action: ask
-       reason: "File writes need confirmation"
-   ```
-
-3. **सत्यापित करें और अनइंस्टॉल करें**:
-
-   ```sh
-   dsh --profile web --dump-config | grep -A4 'id: permission-rules'
-   # Windows PowerShell
-   dsh --profile web --dump-config | Select-String 'id: permission-rules'
-   # किसी टूल को चलाए बिना काल्पनिक कॉल का ड्राई-रन मूल्यांकन करें:
-   /rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
-   # अनइंस्टॉल: dsh plugin --profile web remove dsh-permission-rules
-   ```
-
-### रनटाइम ओवरहेड और अनुमतियों का सारांश
-
-| आयाम | विवरण |
-|---|---|
-| माउंटेड सतहें | शून्य अतिरिक्त मॉडल टूल और शून्य सिस्टम-प्रॉम्प्ट इंजेक्शन (शून्य संदर्भ वृद्धि); `/rules` कमांड, स्थानीय HTTP/CONNECT प्रॉक्सी और `Settings → Permission Rules` पंजीकृत करता है |
-| घोषित अनुमतियाँ | `files:read`, `files:watch`, `files:write`, `session:append`, `network:outbound` (शेल सबप्रोसेस बाहरी ट्रैफ़िक के लिए स्थानीय नीति प्रॉक्सी) |
-| मोनोटोनिक सीमा | `tools/pre-execute` वॉटरफ़ॉल + `ctx.tools.guard()` मोनोटोनिक अस्वीकृति; डिफ़ॉल्ट रूप से अपरिवर्तनीय उच्च-जोखिम बेसलाइन; नीति/स्थिति/ऑडिट फ़ाइलों की आत्म-सुरक्षा |
-| नेटवर्क और टेलीमेट्री | शून्य टेलीमेट्री, शून्य नियम/लॉग अपलोड, शून्य नेटिव C++ निर्भरताएँ — देखें [PRIVACY.md](PRIVACY.md) |
-
-### DSH Desktop Market से इंस्टॉल करें
-
-DSH Desktop Market में सभी PerryLink प्लगइन ब्राउज़ करें: **Market → Sources → Add Source → पेस्ट करें** `https://perrylink-dsh-catalog.perrylink.workers.dev/catalog-source.json` **→ Select**। इंस्टॉलेशन अभी भी npm पहचान सत्यापन और आपकी पुष्टि से होकर गुजरता है।
-
-## मुख्य क्षमताएँ
-
-- **निर्धारक निर्णय और मोनोटोनिक अस्वीकृति**: `deny` मॉडल-दृश्यमान कारण के साथ रोकता है; `ask` आधिकारिक अनुमोदन सीम पर भेजता है; `allow` और गैर-मिलान सख्ती से `next()` द्वारा आगे बढ़ते हैं। `ctx.tools.guard()` उपलब्ध होने पर पहले के लिसनर अस्वीकृतियों को बायपास नहीं कर सकते।
-- **समृद्ध मिलान आयाम**: टूल ग्लॉब (`mcp__*` सहित), `agents` (`main` / `subagent` / `preset:*`), `params` (glob/regex/`!pattern`/`absent`), `paths` और `absolutePaths`, सिमेंटिक `effects`, सत्र `profiles`, `when` होस्ट शर्तें, और शेल `argv` टोकनाइज़ेशन।
-- **अपरिवर्तनीय अंतर्निहित बेसलाइन और नीति अधिकार**: `builtin.immutable: true` के साथ विनाशकारी कमांड, एस्केलेशन, curl-pipe-sh और संवेदनशील पथ नियम शामिल हैं; डिफ़ॉल्ट रूप से अविश्वसनीय प्रोजेक्ट `allow` नियमों को अनदेखा करता है (`projectRules: restrict-only`); नीति, स्थिति और लेजर फ़ाइलों की सुरक्षा करता है (`protectPolicyFiles: true`)।
-- **स्तरित फ़ाइलें, कोटा, हॉट रीलोड और ड्राई रन**: वैकल्पिक `searchUp` मर्जिंग, `enforce: false` ड्राई-रन ऑडिटिंग, इन-मेमोरी प्रति-टूल `quotas`, डीबाउंस्ड Chokidar हॉट रीलोड (WSL पर ऑटो-पोलिंग), और प्रति-नियम दोष अलगाव।
-
-### नियम सिंटैक्स और नेटवर्क नीति
-
-पूर्ण शब्दावली और पाँच सुरक्षा बेसलाइन के लिए [docs/rules-format.md](docs/rules-format.md) और JSON Schema [docs/rules-format.schema.json](docs/rules-format.schema.json) देखें।
-
-प्रक्रिया-स्तरीय नेटवर्क नीति चार मोड के साथ अंतर्निहित स्थानीय HTTP/CONNECT प्रॉक्सी के माध्यम से चलती है: `deny-all`, `whitelist`, `allow-all`, और `auto` (सक्रिय सैंडबॉक्स प्रीसेट को ट्रैक करता है; आधिकारिक Auto Review को `whitelist` पर मैप करता है)। `domains`, `ips`, `ports`, और `schemes`, वैकल्पिक `network.upstreamProxy` चेनिंग, और Settings से एक-क्लिक होस्ट अनुमति का समर्थन करता है।
-
-### कमांड और उदाहरण
-
-`/rules` प्रदान करता है: `list`, `/rules reload`, `profile`, `grants`, `grant`, `revoke`, `doctor`, `quotas`, `network`, `/rules decisions`, और `/rules test` (`--cwd`, `--env`, `--agent`, `--profile`, `--platform`, `--host` स्वीकार करता है)।
-
-देखा गया ड्राई-रन मिलान (`/rules test`):
-
-```text
-> /rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
-"bash" matches rule 1 (deny): 禁止 push 到受保护路径
+```bash
+dsh plugin --profile web add dsh-permission-rules
 ```
 
-देखी गई विफलता शाखा (अमान्य JSON तर्क):
+### 2. पहला नियम लिखें (`.dsh/rules.yaml`)
 
-```text
-> /rules test bash {not json
-Invalid JSON arguments "{not json": the arguments must parse as JSON.
+```yaml
+rules:
+  - match: { tools: [bash, pwsh], params: { command: "git push*" }, paths: ["**/secrets/**"] }
+    action: deny
+    reason: "No pushes from protected paths"
+
+  - match: { tools: [edit, write] }
+    action: ask
+    reason: "File writes need confirmation"
 ```
+
+### 3. ड्राई-रन और मुख्य उप-कमांड
+
+```bash
+# टूल चलाए बिना काल्पनिक कॉल का परीक्षण करें
+/rules test bash {"command":"git push origin main","cwd":"src/secrets/app"}
+
+# नियम हॉट रीलोड / हालिया निर्णय देखें / नियम व प्रॉक्सी कवरेज जाँचें
+/rules reload
+/rules decisions
+/rules doctor
+```
+
+`/rules list`, `/rules import-claude` (Claude Code `settings.json` इम्पोर्ट), `profile`, `grants`, `grant`, `revoke`, `quotas` और `network` भी समर्थित हैं। अनइंस्टॉल: `dsh plugin --profile web remove dsh-permission-rules`।
+
+## मुख्य क्षमताएँ और सुरक्षा सीमाएँ
+
+| क्षेत्र | मुख्य विशेषताएँ और सुरक्षा तंत्र |
+| :--- | :--- |
+| **क्रमबद्ध 3-अवस्था निर्णय** | मोनोटोनिक `deny`, `ask` पर आधिकारिक अनुमोदन सीम (उत्तरदाता न होने पर Fail-Closed), `allow`/मिस पर सख्त `next()` प्रतिनिधि |
+| **बहु-आयामी मिलान** | टूल glob (`mcp__*`), `agents`, `params` (glob/regex/`!pattern`/`absent`), `paths`/`absolutePaths`, `effects`, `when` और शेल `argv`/कमांड सब्स्टिट्यूशन पहचान |
+| **प्रोसेस-स्तरीय नेटवर्क** | लोकल HTTP/CONNECT प्रॉक्सी, IPv4/IPv6/IPv4-mapped लूपबैक शॉर्ट-सर्किट, Fail-Closed DNS डायलिंग (502), सेटिंग्स में वन-क्लिक अनुमति |
+| **संचालन व इंटरऑप** | Chokidar हॉट रीलोड, `enforce: false` ड्राई-रन, प्रति-टूल `quotas`, Web Settings एडिटर; `dsh-auto-review`, `dsh-review-inbox`, `dsh-audit-log` के साथ शून्य-युग्मन सहयोग |
+
+नियम प्रारूप [docs/rules-format.md](docs/rules-format.md), गोपनीयता [PRIVACY.md](PRIVACY.md) और E2E सत्यापन [VERIFICATION.md](VERIFICATION.md) में देखें।
 
 ## कॉन्फ़िगरेशन
 
-सभी सेटिंग्स `.volatile()` चिह्नित Schemastery `Config` फ़ील्ड हैं, जिन्हें `cordis.patch.yml` में या DSH Plugins Settings में लाइव संपादित किया जा सकता है (प्रॉक्सी पोर्ट, बाइंड, env इंजेक्शन और `noProxy` परिवर्तन तुरंत पुनः बाइंड होते हैं)।
-
-सबसे अधिक प्रयुक्त कुंजियाँ:
-
-| कुंजी | डिफ़ॉल्ट | अर्थ |
-|---|---|---|
-| `rulesFile` | `.dsh/rules.yaml` | नियम फ़ाइल पथ (सत्र cwd के सापेक्ष, या माउंट पर सत्यापित पूर्ण वैश्विक पथ) |
-| `fallbackPath` | *(कोई नहीं)* | जब cwd खोज में कोई फ़ाइल न मिले तो फ़ॉलबैक नियम फ़ाइल |
-| `badFilePolicy` | `fail` | फ़ाइल-स्तरीय पार्स त्रुटि नीति: स्पष्ट `fail` या `ignore-with-warning` |
-| `maxRules` | `256` | स्रोत श्रृंखला में कुल सक्रिय नियमों की सख्त सीमा |
-| `patternMode` | `glob` | `params`/`paths`/`when.env` के लिए पैटर्न सिंटैक्स: `glob` या `regex` |
-| `watch` | `true` | Chokidar फ़ाइल निगरानी और हॉट रीलोड |
-| `enforce` | `true` | `false` ड्राई-रन मोड सक्षम करता है: कॉल को आगे बढ़ने देते हुए `dryRun` मिलान ऑडिट करता है |
+| कुंजी | डिफ़ॉल्ट | विवरण |
+| :--- | :--- | :--- |
+| `rulesFile` | `.dsh/rules.yaml` | नियम फ़ाइल पथ; सापेक्ष पथ सेशन cwd से हल होते हैं, निरपेक्ष पथ वैश्विक रूप से सत्यापित |
+| `fallbackPath` | *(none)* | सेशन cwd में नियम फ़ाइल न मिलने पर फ़ॉलबैक पथ |
+| `badFilePolicy` | `fail` | फ़ाइल त्रुटि नीति: `fail` (तुरंत त्रुटि) या `ignore-with-warning` (चेतावनी सहित जारी) |
+| `maxRules` | `256` | सक्रिय नियम श्रृंखला में कुल नियमों की अधिकतम सीमा |
+| `patternMode` | `glob` | `params`/`paths`/`when.env` के लिए पैटर्न शैली: `glob` या `regex` |
+| `watch` | `true` | Chokidar फ़ाइल निगरानी और परिवर्तन पर हॉट रीलोड |
+| `enforce` | `true` | `false` पर ड्राई-रन मोड: `dryRun` हिट्स ऑडिट करते हुए कॉल की अनुमति देता है |
 | `language` | `en` | `/rules` आउटपुट भाषा: `en`, `zh`, `es`, `pt`, `hi` |
 
-सभी **39 कॉन्फ़िगरेशन कुंजियों**, **प्रति-टूल कॉल `quotas` गाइड**, और **सत्र लॉग मरम्मत गाइड** के लिए [docs/configuration.md](docs/configuration.md) देखें।
+सभी **39 कॉन्फ़िग कुंजियाँ**, प्रति-टूल `quotas` और पुराने सेशन लॉग सुधार हेतु [docs/configuration.md](docs/configuration.md) देखें।
 
-## सामान्य प्रश्न (FAQ)
+## विकास और लाइसेंस
 
-### नियम फ़ाइलें कहाँ संग्रहीत होती हैं, और क्या प्लगइन मेरी फ़ाइलें संशोधित करता है?
+```bash
+# पूर्ण सत्यापन चलाएँ (lint, संस्करण सिंक, typecheck, टेस्ट, 11-भाषा README सिंक, कवरेज, बिल्ड, पैक)
+pnpm run check
 
-मूल्यांकन केवल `.dsh/rules.yaml` (या कॉन्फ़िगर किए गए `rulesFile`/`fallbackPath`) को पढ़ता है। फ़ाइलें केवल तभी लिखी जाती हैं जब आप Settings नियम एडिटर में स्पष्ट रूप से सहेजते हैं या अवरुद्ध होस्ट पर Allow क्लिक करते हैं, और वे ठीक उसी सत्यापन गेट से गुजरती हैं।
-
-### यदि `dsh-auto-review` माउंट नहीं है तो `ask` का क्या होता है?
-
-`ask` आधिकारिक अनुमोदन सीम के माध्यम से मानव उत्तरदाता के पास जाता है; यदि न तो `dsh-auto-review` है और न ही मानव उत्तरदाता, तो हार्नेस सुरक्षित रूप से विफल होता है। यह प्लगइन स्वयं कभी किसी मॉडल को कॉल नहीं करता।
-
-### क्या प्रॉक्सी होस्ट के अपने बाहरी अनुरोधों को इंटरसेप्ट करता है?
-
-नहीं। इंजेक्ट किए गए प्रॉक्सी वेरिएबल स्पॉन किए गए शेल सबप्रोसेस और env पढ़ने वाले उपभोक्ताओं को नियंत्रित करते हैं; होस्ट `fetch` लॉन्चर के पूर्व-प्रारंभित undici डिस्पैचर का उपयोग करता है।
-
-### हॉट-पाथ प्रदर्शन ओवरहेड क्या है?
-
-मूल्यांकन शून्य मॉडल या नेटवर्क कॉल के साथ इन-मेमोरी प्रथम-मिलान स्कैन है; पासथ्रू ऑडिट पंक्तियों को छोड़ने के लिए `audit: hits` सेट करें।
-
-### क्या यह अन्य प्लगइन के साथ टकराएगा?
-
-नहीं। यह कोई सामान्य टूल नाम नहीं लेता, केवल `permissionRules` और `permissionRulesRuntime` उजागर करता है, और `allow`/पासथ्रू को सख्ती से `next()` द्वारा आगे बढ़ाता है।
-
-## सुरक्षा सीमाएँ
-
-- **नीति, कर्नेल नहीं**: मूल्यांकन निष्पादन से पहले चलता है (TOCTOU विंडो); मजबूत अलगाव अभी भी होस्ट OS सैंडबॉक्स पर निर्भर करता है।
-- **कोई अंतर्निहित समीक्षक नहीं**: `ask` उत्सर्जित करना इस प्लगइन की सीमा है — शून्य सबएजेंट या LLM कॉल।
-- **OS सैंडबॉक्स नहीं बदलता**: सैंडबॉक्स प्रवर्तन होस्ट सैंडबॉक्स सीम का काम है।
-- **अमान्य कॉन्फ़िग पर स्पष्ट विफलता**: अज्ञात YAML फ़ील्ड, अमान्य क्रियाएँ और गलत पैटर्न लोड पर विफल होते हैं।
-- **बैकट्रैकिंग सीमाएँ और फ़ेल-क्लोज़्ड डायलिंग**: `maxGlobStars` ग्लॉब विस्तार सीमित करता है, संरचनात्मक जांच रेजेक्स की रक्षा करती है, और प्रॉक्सी केवल हल किए गए निर्णय पतों पर डायल करता है (अनसुलझे होस्टनेम पर 502)।
-
-## अनुमतियाँ और डेटा
-
-- **घोषित अनुमतियाँ**: `files:read`, `files:watch`, `files:write`, `session:append`, `network:outbound` (केवल स्थानीय सबप्रोसेस प्रॉक्सी द्वारा प्रयुक्त, PerryLink से संपर्क के लिए कभी नहीं)।
-- **ऑडिट और संग्रहण**: लॉग-ओनली ऑडिट इवेंट (0.3.x पर `plugin:dsh-permission-rules/decision`), वैकल्पिक append-only `auditLedgerPath`, और सत्र प्रोफ़ाइल व अनुदानों के लिए उपयोगकर्ता-स्तरीय `statePath`।
-- **टेलीमेट्री**: कोई नहीं — देखें [PRIVACY.md](PRIVACY.md)।
-
-## ज्ञात सीमाएँ
-
-- **प्री-मार्कर होस्ट ऑडिट लॉग**: `scripts/repair-session-logs.mjs` से पुराने लॉग सुधारें (देखें [docs/configuration.md](docs/configuration.md))।
-- **ह्यूरिस्टिक पथ और रूढ़िवादी ग्लॉब**: पथ निष्कर्षण दस्तावेज़ीकृत पैरामीटर कुंजियों की जांच करता है जब तक कोई टूल डिस्क्रिप्टर न दे; ग्लॉब ब्रेस विस्तार छोड़ देते हैं।
-- **प्रॉक्सी कवरेज दायरा**: होस्ट `fetch`, PTC सीधे नेटवर्क प्रभाव, ब्राउज़र/MCP ट्रैफ़िक और रिमोट exec-host स्थानीय प्रॉक्सी के बाहर हैं (`/rules doctor` इन अंतरालों को स्पष्ट रूप से सूचीबद्ध करता है)।
-- **समवर्ती-सत्र TCP आरोपण**: जब कई सत्रों में शेल चल रहे हों, तो प्रॉक्सी सबसे सख्त प्रतिच्छेदन लागू करता है और प्रॉक्सी-स्तरीय `ask` को अस्वीकार करता है।
-- **कोई सामग्री टेंट इंजन नहीं**: संग्रहीत नेटवर्क ब्लॉक सामान्य सीक्रेट आकारों को संपादित करते हैं, बिना क्रॉस-कॉल डेटा-फ़्लो ट्रैकिंग के।
-
-## अंतर-संचालनीयता
-
-- **शून्य नेमस्पेस या रूट टकराव**: केवल `permissionRules` और `permissionRulesRuntime` उजागर करता है, कोई क्लाइंट स्लॉट या `webServer` उपसर्ग पंजीकृत नहीं करता, और अनलोड पर `process.env` प्रॉक्सी वेरिएबल पुनर्स्थापित करता है (`network.injectEnv: false` इंजेक्शन बंद करता है)।
-- **वॉटरफ़ॉल सह-अस्तित्व और स्थिर जांच**: `cc-safety-net` के साथ `next()` के जरिए `tools/pre-execute` और `tools/post-execute` आगे बढ़ाता है; `dsh-plugin-doctor` K10–K13 सभी `pass`।
-
-### Trust Suite
-
-`dsh-permission-rules` PerryLink Trust Suite की नीति परत है, जो बिना कोड युग्मन के [dsh-auto-review](https://github.com/PerryLink/dsh-auto-review) (`ask` का उत्तर देता है), [dsh-review-inbox](https://github.com/PerryLink/dsh-review-inbox) (मानव अपवाद कतार), [dsh-audit-log](https://github.com/PerryLink/dsh-audit-log) (हैश-श्रृंखलाबद्ध ऑडिट लॉग), और [dsh-review-lenses](https://github.com/PerryLink/dsh-review-lenses) (समीक्षा फ़िल्टर) के साथ जुड़ती है। प्रत्येक पैकेज स्वतंत्र और वैकल्पिक रूप से इंस्टॉल होता है।
-
-## संगतता
-
-| आयाम | स्थिति |
-|---|---|
-| Harness | DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0` (`dsh-v0.4.0-rc.1` पर सत्यापित, 2026-12-18) |
-| Node | `^24.22.3 \|\| >=26.13.1` |
-| प्लेटफ़ॉर्म | क्रॉस-प्लेटफ़ॉर्म (होस्ट + Web Settings क्लाइंट) |
-| मॉडल | कोई भी |
-
-## विकास और पारिस्थितिकी तंत्र
-
-```sh
-pnpm install
-pnpm run typecheck && pnpm run lint
-pnpm test && pnpm run test:coverage
-pnpm run build && pnpm run pack:check
-node scripts/check-readme-sync.mjs
+# केवल 11-भाषा README सिंक जाँचें
+pnpm run check:readmes
 ```
 
-हेडलेस एंड-टू-एंड सत्यापन रिकॉर्ड [VERIFICATION.md](VERIFICATION.md) में रहते हैं।
-
-- मिरर और वितरण: [Gitee मिरर](https://gitee.com/perrylink/dsh-permission-rules) · [dshfind पृष्ठ](https://dshfind.com/plugins/PerryLink/dsh-permission-rules) · [DSH Market](https://dsh.market/) · `dsh1024` ([deepseek1024.com](https://deepseek1024.com))
-- गुणवत्ता और गाइड: [OpenSSF Scorecard](https://securityscorecards.dev/viewer/?uri=github.com/PerryLink/dsh-permission-rules) · [dsh-plugin-doctor](https://github.com/PerryLink/dsh-plugin-doctor#verified-徽章) · [इकोसिस्टम फ़ील्ड गाइड](https://perrylink.github.io/dsh-plugin-guide/)
-
-## परिवार और श्रेय
-
-[PerryLink](https://github.com/PerryLink) DeepSeek Harness प्लगइन परिवार का हिस्सा — संपूर्ण कैटलॉग के लिए [docs/family.md](docs/family.md) देखें। योगदान और इश्यू रिपोर्ट के लिए [@PerryLink](https://github.com/PerryLink), [@am-i-dead](https://github.com/am-i-dead), [@22xuan](https://github.com/22xuan), [@sjh9714](https://github.com/sjh9714), [@weipeng1999](https://github.com/weipeng1999), [@alexchenzl](https://github.com/alexchenzl), [@zl190](https://github.com/zl190), और [@cuohua](https://github.com/cuohua) को धन्यवाद।
-
-[Apache License 2.0](LICENSE) के तहत लाइसेंस प्राप्त।
+- **आवश्यकताएँ**: Node `^24.22.3 || >=26.13.1`, DSH `>=0.3.0-rc.4 <0.5.0-0`, `pnpm@11.28.5`
+- **घोषित अनुमतियाँ**: `files:read`, `files:watch`, `files:write`, `session:append`, `network:outbound`
+- **लाइसेंस**: [Apache-2.0](LICENSE)
