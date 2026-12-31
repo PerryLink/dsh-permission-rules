@@ -13,16 +13,19 @@ const PATTERNS: readonly { readonly re: RegExp; readonly replacement: string }[]
   { re: /\b(https?:\/\/[^\s/:@]+):([^\s/@]+)@/gi, replacement: '$1:***@' },
   // Header-bearing command lines.
   { re: /\b(Authorization\s*:\s*(?:Bearer|Basic))\s+[^\s"']+/gi, replacement: '$1 ***' },
-  // Bare bearer tokens.
+  // Bare bearer / basic tokens.
   { re: /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi, replacement: '$1 ***' },
+  { re: /\b(Basic)\s+[A-Za-z0-9+/=]{8,}/gi, replacement: '$1 ***' },
+  { re: /\b[A-Za-z0-9_-]*bearer-[A-Za-z0-9._~+/-]{6,}/gi, replacement: '***' },
   // Common key=value / key: value shapes in shell and JSON-ish excerpts.
   {
-    re: /(\b[\w-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret)\b)(\s*[=:]\s*)(["'][^"']*["']|[^\s;&,]+)/gi,
+    re: /(\b[\w-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret)\b["']?)(\s*[=:]\s*)(["'][^"']*["']|[^\s;&,}]+)/gi,
     replacement: '$1$2***',
   },
   { re: /\bAKIA[0-9A-Z]{16}\b/g, replacement: 'AKIA***' },
-  { re: /\b(?:gh[pousr]_[A-Za-z0-9]{20,})\b/g, replacement: 'gh***' },
-  { re: /\bsk-[A-Za-z0-9_-]{16,}\b/g, replacement: 'sk-***' },
+  { re: /\b(?:gh[pousr]_[A-Za-z0-9_]{12,})\b/g, replacement: 'gh***' },
+  { re: /\bsk-[A-Za-z0-9_-]{12,}\b/g, replacement: 'sk-***' },
+  { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, replacement: 'xox***' },
 ]
 
 /**

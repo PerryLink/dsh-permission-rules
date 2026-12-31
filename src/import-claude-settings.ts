@@ -31,7 +31,7 @@ export interface CompiledYamlRule {
     tools: string[]
     params?: Record<string, string[]>
     paths?: string[]
-    domains?: string[]
+    network?: { domains: string[] }
   }
   action: RuleAction
   reason: string
@@ -255,7 +255,7 @@ export function compileClaudePermissionEntry(
     return {
       rules: [
         {
-          match: { tools: ['web_fetch'], domains: [domain] },
+          match: { tools: ['web_fetch'], network: { domains: [domain] } },
           action,
           reason,
           tags,
