@@ -57,7 +57,7 @@ const POWERSHELL_COMMANDS: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'p
 
 /** One shell obfuscation / dynamic-execution finding that warrants fail-closed escalation. */
 export interface ShellObfuscationFinding {
-  readonly kind: 'zsh-zmodload' | 'pwsh-invalid-encoded-command' | 'pwsh-backtick-obfuscation' | 'dynamic-eval'
+  readonly kind: 'zsh-zmodload' | 'pwsh-invalid-encoded-command' | 'pwsh-backtick-obfuscation' | 'dynamic-eval' | 'command-substitution'
   readonly token: string
   readonly detail: string
 }
@@ -614,7 +614,51 @@ export function detectShellObfuscation(text: string): readonly ShellObfuscationF
       })
     }
   }
+  for (const sub of detectCommandSubstitutions(text)) {
+    findings.push({
+      kind: 'command-substitution',
+      token: sub,
+      detail: 'Shell command substitution ($(...) or backticks) can execute arbitrary nested commands',
+    })
+  }
   return findings
+}
+
+/** Detect unquoted or double-quoted `$(...)` and backtick command substitutions outside single quotes. */
+function detectCommandSubstitutions(text: string): string[] {
+  const found: string[] = []
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (ch === '\\' && !inSingle) {
+      i += 1
+      continue
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle
+      continue
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble
+      continue
+    }
+    if (inSingle) continue
+    if (ch === '$' && text[i + 1] === '(') {
+      const end = text.indexOf(')', i + 2)
+      found.push(end !== -1 ? text.slice(i, end + 1) : text.slice(i, i + 16))
+      if (end !== -1) i = end
+      continue
+    }
+    if (ch === '`') {
+      const end = text.indexOf('`', i + 1)
+      if (end !== -1) {
+        found.push(text.slice(i, end + 1))
+        i = end
+      }
+    }
+  }
+  return found
 }
 
 /** One simple command's effective command word: prefix wrappers stripped, basename kept. */

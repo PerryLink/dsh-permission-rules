@@ -74,7 +74,7 @@ export declare function defaultDecision(mode: NetworkMode, unlisted: UnlistedAct
  * @returns the decision.
  */
 export declare function decideNetworkTarget(chains: readonly NetworkChain[], target: NetworkTarget, options: NetworkDecisionOptions): NetworkDecision;
-/** Whether a target addresses the loopback range. */
+/** Whether a target addresses the loopback range (IPv4, IPv6, and IPv4-mapped IPv6). */
 export declare function isLoopbackTarget(target: NetworkTarget): boolean;
 /**
  * The short structured message a blocked proxy connection receives (403

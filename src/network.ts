@@ -142,10 +142,23 @@ function matchToolsProxy(rule: CompiledRule): boolean {
   return matchTools(rule, 'bash') || matchTools(rule, 'pwsh')
 }
 
-/** Whether a target addresses the loopback range. */
+/** Whether a target addresses the loopback range (IPv4, IPv6, and IPv4-mapped IPv6). */
 export function isLoopbackTarget(target: NetworkTarget): boolean {
-  const host = target.host
+  const host = target.host.trim().toLowerCase().replace(/^\[|\]$/g, '')
   if (host === 'localhost' || host === '::1' || host === '0:0:0:0:0:0:0:1') return true
+  if (host.startsWith('::ffff:') || host.startsWith('0:0:0:0:0:ffff:')) {
+    const tail = host.slice(host.lastIndexOf('ffff:') + 5)
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tail)
+    if (v4 !== null) {
+      return v4.slice(1).every(octet => Number(octet) <= 255) && v4[1] === '127'
+    }
+    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
+    if (hex !== null) {
+      const hi = Number.parseInt(hex[1] as string, 16)
+      return ((hi >> 8) & 0xff) === 127
+    }
+    return false
+  }
   const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
   if (parts === null) return false
   return parts.slice(1).every(octet => Number(octet) <= 255) && parts[1] === '127'

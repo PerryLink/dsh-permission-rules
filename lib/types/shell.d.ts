@@ -47,7 +47,7 @@ export interface ExpandedShellCommand extends ShellSimpleCommand {
 }
 /** One shell obfuscation / dynamic-execution finding that warrants fail-closed escalation. */
 export interface ShellObfuscationFinding {
-    readonly kind: 'zsh-zmodload' | 'pwsh-invalid-encoded-command' | 'pwsh-backtick-obfuscation' | 'dynamic-eval';
+    readonly kind: 'zsh-zmodload' | 'pwsh-invalid-encoded-command' | 'pwsh-backtick-obfuscation' | 'dynamic-eval' | 'command-substitution';
     readonly token: string;
     readonly detail: string;
 }
