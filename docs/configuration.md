@@ -73,6 +73,8 @@ node scripts/repair-session-logs.mjs repair [--home DIR] [--dry-run]
 node scripts/repair-session-logs.mjs strip [--home DIR] [--dry-run]
 ```
 
+- 遇到 torn（截断）Zstandard 尾帧时，只重写完整帧，尾帧的**原始字节原样保留在文件末尾**，并输出 `torn Zstandard frame ... trailing bytes are left untouched` 警告；第二次运行仍会看到该 torn 尾并再次警告，但不会再改写文件。
+- `--types a/b,c/d` 只接受 `namespace/type` 形式的事件类型；缺值或非法值会打印 usage 并以 exit 2 退出（不会抛未捕获异常），`--home` 缺值同样按用法错误处理。
 - **v3（`session.v3.jsonl`）**：执行 `repair` 即可。
 - **v2（`session.v2.jsonl`）与 v1（`session.jsonl`）**：请在升级新宿主前执行 `strip`。
 

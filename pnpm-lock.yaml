@@ -11,6 +11,9 @@ importers:
 
   .:
     dependencies:
+      '@perrylink/dsh-core':
+        specifier: ^0.1.0
+        version: 0.1.0
       chokidar:
         specifier: ^5.0.0
         version: 5.0.0
@@ -108,9 +111,6 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.9.0(supports-color@7.2.0))
-      '@perrylink/dsh-core':
-        specifier: ^0.1.0
-        version: 0.1.0
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.5

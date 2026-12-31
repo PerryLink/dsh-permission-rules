@@ -1,7 +1,9 @@
 /**
  * HMR tests: Chokidar-driven rule reloads. A mocked watcher emits
  * add/change/unlink/error events; reloads debounce, a bad reload keeps the
- * previous rules (never a crash), and watcher errors only warn.
+ * previous rules (never a crash), a temporarily missing file keeps the previous
+ * chain instead of failing open (an explicitly empty file still means an empty
+ * rule set), and watcher errors only warn.
  * @module dsh-permission-rules/test/watch.spec
  */
 
@@ -101,24 +103,42 @@ describe('rule-file watching', () => {
     }
   })
 
-  it('an unlink re-resolves the source (empty set) and a recreated file is adopted', async () => {
+  it('an unlink keeps the previous chain (no empty-rule fail-open) and a recreated file is adopted', async () => {
     const cwd = workspaceWithRules()
     const harness = await mountHarness({ watch: true, watchStabilityThresholdMs: 10 }, { cwd })
+    const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
+    const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
     try {
       await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
+      const fileWatcher = watchers.at(-1)
+      expect(fileWatcher?.path.toLowerCase()).toBe(join(cwd, '.dsh', 'rules.yaml').toLowerCase())
       // Real deletion drives the unlink (the reload re-resolves the source).
       rmSync(join(cwd, '.dsh', 'rules.yaml'))
-      watchers.at(-1)?.emit('unlink', join(cwd, '.dsh', 'rules.yaml'))
-      await vi.waitFor(async () => {
-        const decision = await dispatchPreExecute(
-          harness.ctx,
-          makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
-        )
-        expect(decision).toEqual({ kind: 'allow' })
+      fileWatcher?.emit('unlink', join(cwd, '.dsh', 'rules.yaml'))
+      await vi.waitFor(() => {
+        expect(warn.mock.calls.some(([message]) => String(message).includes('temporarily missing'))).toBe(true)
       })
-      // File recreated: the watcher's add event reloads it into active rules.
+      // The previous compiled chain stays active and the degraded state is
+      // recorded instead of collapsing to an empty rule set that passes
+      // default-action calls through.
+      const retained = runtime.rulesFor(cwd)
+      expect(retained.compiled.rules).toHaveLength(1)
+      expect(retained.lastError).toContain('temporarily missing')
+      const duringOutage = await dispatchPreExecute(
+        harness.ctx,
+        makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+      )
+      expect(duringOutage).toEqual({ kind: 'deny', reason: 'no bash v1' })
+      const degraded = await harness.ctx.commands.execute(harness.agent, '/rules', [], new AbortController().signal)
+      expect(degraded?.result.kind).toBe('error')
+      expect(degraded?.result.text ?? '').toContain('1 rule(s)')
+      expect(degraded?.result.text ?? '').toContain('temporarily missing')
+      // The file watcher survives the unlink, so recreation still hot-reloads.
+      expect(closed.includes(fileWatcher as FakeWatcher)).toBe(false)
+      expect(runtime.activeWatcherCount()).toBe(1)
+      expect(runtime.pendingReloadCount()).toBe(0)
       writeFileSync(join(cwd, '.dsh', 'rules.yaml'), GOOD_2, 'utf8')
-      watchers.at(-1)?.emit('add', join(cwd, '.dsh', 'rules.yaml'))
+      fileWatcher?.emit('add', join(cwd, '.dsh', 'rules.yaml'))
       await vi.waitFor(async () => {
         const decision = await dispatchPreExecute(
           harness.ctx,
@@ -126,7 +146,185 @@ describe('rule-file watching', () => {
         )
         expect(decision).toEqual({ kind: 'deny', reason: 'no bash v2' })
       })
+      const restored = runtime.rulesFor(cwd)
+      expect(restored.lastError).toBeUndefined()
+      expect(restored.compiled.rules).toHaveLength(1)
+      const healthy = await harness.ctx.commands.execute(harness.agent, '/rules', [], new AbortController().signal)
+      expect(healthy?.result.kind).toBe('success')
+      expect(healthy?.result.text ?? '').toContain('1 rule(s)')
+      expect(runtime.activeWatcherCount()).toBe(1)
+      expect(runtime.pendingReloadCount()).toBe(0)
     } finally {
+      warn.mockRestore()
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('an explicitly empty rule file reloads as an intentional empty chain (not a missing file)', async () => {
+    const cwd = workspaceWithRules()
+    const harness = await mountHarness({ watch: true, watchStabilityThresholdMs: 10 }, { cwd })
+    const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
+    const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
+    try {
+      const first = await dispatchPreExecute(
+        harness.ctx,
+        makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+      )
+      expect(first).toEqual({ kind: 'deny', reason: 'no bash v1' })
+      const fileWatcher = watchers.at(-1)
+      writeFileSync(join(cwd, '.dsh', 'rules.yaml'), 'rules: []\n', 'utf8')
+      fileWatcher?.emit('change', join(cwd, '.dsh', 'rules.yaml'))
+      await vi.waitFor(async () => {
+        const decision = await dispatchPreExecute(
+          harness.ctx,
+          makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+        )
+        expect(decision).toEqual({ kind: 'allow' })
+      })
+      const loaded = runtime.rulesFor(cwd)
+      expect(loaded.sources).toHaveLength(1)
+      expect(loaded.compiled.rules).toHaveLength(0)
+      expect(loaded.lastError).toBeUndefined()
+      expect(warn.mock.calls.some(([message]) => String(message).includes('temporarily missing'))).toBe(false)
+      const listing = await harness.ctx.commands.execute(harness.agent, '/rules', [], new AbortController().signal)
+      expect(listing?.result.kind).toBe('success')
+      expect(listing?.result.text ?? '').toContain('0 rule(s)')
+      expect(listing?.result.text ?? '').not.toContain('temporarily missing')
+    } finally {
+      warn.mockRestore()
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('a retained chain is replaced by an explicitly empty file recreated at the same path', async () => {
+    const cwd = workspaceWithRules()
+    const harness = await mountHarness({ watch: true, watchStabilityThresholdMs: 10 }, { cwd })
+    const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
+    try {
+      await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
+      const fileWatcher = watchers.at(-1)
+      rmSync(join(cwd, '.dsh', 'rules.yaml'))
+      fileWatcher?.emit('unlink', join(cwd, '.dsh', 'rules.yaml'))
+      await vi.waitFor(() => {
+        expect(runtime.rulesFor(cwd).lastError).toContain('temporarily missing')
+      })
+      expect(runtime.rulesFor(cwd).compiled.rules).toHaveLength(1)
+      // Recreating the file with `rules: []` is an explicit empty policy, not
+      // a temporary absence: the retained chain must now be replaced.
+      writeFileSync(join(cwd, '.dsh', 'rules.yaml'), 'rules: []\n', 'utf8')
+      fileWatcher?.emit('add', join(cwd, '.dsh', 'rules.yaml'))
+      await vi.waitFor(async () => {
+        const decision = await dispatchPreExecute(
+          harness.ctx,
+          makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+        )
+        expect(decision).toEqual({ kind: 'allow' })
+      })
+      const loaded = runtime.rulesFor(cwd)
+      expect(loaded.sources).toHaveLength(1)
+      expect(loaded.compiled.rules).toHaveLength(0)
+      expect(loaded.lastError).toBeUndefined()
+      expect(runtime.activeWatcherCount()).toBe(1)
+      expect(runtime.pendingReloadCount()).toBe(0)
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('a broken reload under ignore-with-warning keeps the previous chain instead of failing open', async () => {
+    const cwd = workspaceWithRules()
+    const harness = await mountHarness({ watch: true, watchStabilityThresholdMs: 10, badFilePolicy: 'ignore-with-warning' }, { cwd })
+    const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
+    const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
+    try {
+      const first = await dispatchPreExecute(
+        harness.ctx,
+        makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+      )
+      expect(first).toEqual({ kind: 'deny', reason: 'no bash v1' })
+      const fileWatcher = watchers.at(-1)
+      writeFileSync(join(cwd, '.dsh', 'rules.yaml'), BAD_FILE, 'utf8')
+      fileWatcher?.emit('change', join(cwd, '.dsh', 'rules.yaml'))
+      await vi.waitFor(() => {
+        expect(warn.mock.calls.some(([message]) => String(message).includes('reload failed'))).toBe(true)
+      })
+      // Under `ignore-with-warning` load() would return an empty chain here;
+      // the HMR path must keep the previous compiled rules until a later parse
+      // succeeds.
+      const degraded = runtime.rulesFor(cwd)
+      expect(degraded.compiled.rules).toHaveLength(1)
+      expect(degraded.lastError).toBeDefined()
+      const duringOutage = await dispatchPreExecute(
+        harness.ctx,
+        makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+      )
+      expect(duringOutage).toEqual({ kind: 'deny', reason: 'no bash v1' })
+      writeFileSync(join(cwd, '.dsh', 'rules.yaml'), GOOD_2, 'utf8')
+      fileWatcher?.emit('change', join(cwd, '.dsh', 'rules.yaml'))
+      await vi.waitFor(async () => {
+        const decision = await dispatchPreExecute(
+          harness.ctx,
+          makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+        )
+        expect(decision).toEqual({ kind: 'deny', reason: 'no bash v2' })
+      })
+      expect(runtime.rulesFor(cwd).lastError).toBeUndefined()
+    } finally {
+      warn.mockRestore()
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('recreation is adopted through a candidate watcher when the missing file parent directory vanished', async () => {
+    const cwd = workspaceWithRules()
+    const harness = await mountHarness({ watch: true, watchStabilityThresholdMs: 10 }, { cwd })
+    const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
+    const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
+    try {
+      await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
+      const fileWatcher = watchers.at(-1)
+      expect(fileWatcher?.path.toLowerCase()).toBe(join(cwd, '.dsh', 'rules.yaml').toLowerCase())
+      // Delete the whole `.dsh` directory: the file watcher cannot see a
+      // recreated file once its parent directory is gone.
+      rmSync(join(cwd, '.dsh'), { recursive: true, force: true })
+      fileWatcher?.emit('unlink', join(cwd, '.dsh', 'rules.yaml'))
+      await vi.waitFor(() => {
+        expect(warn.mock.calls.some(([message]) => String(message).includes('temporarily missing'))).toBe(true)
+      })
+      const retained = runtime.rulesFor(cwd)
+      expect(retained.compiled.rules).toHaveLength(1)
+      expect(retained.lastError).toContain('temporarily missing')
+      const duringOutage = await dispatchPreExecute(
+        harness.ctx,
+        makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+      )
+      expect(duringOutage).toEqual({ kind: 'deny', reason: 'no bash v1' })
+      // The stale file watcher was dropped and replaced by a depth-limited
+      // candidate watch on the deepest existing ancestor (the workspace root).
+      expect(closed.includes(fileWatcher as FakeWatcher)).toBe(true)
+      const rootWatcher = watchers.at(-1)
+      expect(rootWatcher?.path.toLowerCase()).toBe(cwd.toLowerCase())
+      expect(rootWatcher?.options?.depth).toBe(0)
+      expect(runtime.activeWatcherCount()).toBe(1)
+      // Recreate `.dsh` and the rule file: addDir upgrades the candidate watch
+      // and the reload adopts the new rules.
+      mkdirSync(join(cwd, '.dsh'), { recursive: true })
+      writeFileSync(join(cwd, '.dsh', 'rules.yaml'), GOOD_2, 'utf8')
+      rootWatcher?.emit('addDir', join(cwd, '.dsh'))
+      await vi.waitFor(async () => {
+        const decision = await dispatchPreExecute(
+          harness.ctx,
+          makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+        )
+        expect(decision).toEqual({ kind: 'deny', reason: 'no bash v2' })
+      })
+      const restored = runtime.rulesFor(cwd)
+      expect(restored.lastError).toBeUndefined()
+      expect(restored.compiled.rules).toHaveLength(1)
+      expect(runtime.activeWatcherCount()).toBe(1)
+      expect(runtime.pendingReloadCount()).toBe(0)
+    } finally {
+      warn.mockRestore()
       removeWorkspace(cwd)
     }
   })
@@ -262,6 +460,8 @@ describe('rule-file watching', () => {
     // at mount; the candidate watch covers deletion + recreation after that.
     writeFileSync(fallback, 'rules:\n  - match: { tools: [bash] }\n    action: deny\n    reason: fallback rules\n', 'utf8')
     const harness = await mountHarness({ watch: true, watchStabilityThresholdMs: 10, fallbackPath: fallback }, { cwd })
+    const runtime = harness.ctx.get('permissionRulesRuntime') as PermissionRulesRuntime
+    const warn = vi.spyOn(harness.ctx.logger, 'warn').mockImplementation(() => undefined)
     try {
       await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
       // Chain = [fallback]: the fallback gets a file watcher, the absent
@@ -270,27 +470,35 @@ describe('rule-file watching', () => {
       expect(fallbackWatcher).toBeDefined()
       rmSync(fallback)
       fallbackWatcher?.emit('unlink', fallback)
+      // A deleted fallback is a temporary absence, not an empty policy: the
+      // previous fallback rules stay active with a warning until it returns.
+      await vi.waitFor(() => {
+        expect(warn.mock.calls.some(([message]) => String(message).includes('temporarily missing'))).toBe(true)
+      })
+      expect(runtime.rulesFor(cwd).lastError).toContain('temporarily missing')
+      const duringOutage = await dispatchPreExecute(
+        harness.ctx,
+        makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
+      )
+      expect(duringOutage).toEqual({ kind: 'deny', reason: 'fallback rules' })
+      // The fallback's file watcher survives the unlink, so recreation still
+      // hot-reloads without relying on a candidate watcher.
+      expect(closed.includes(fallbackWatcher as FakeWatcher)).toBe(false)
+      expect(runtime.activeWatcherCount()).toBe(2)
+      writeFileSync(fallback, 'rules:\n  - match: { tools: [bash] }\n    action: deny\n    reason: fallback rules v2\n', 'utf8')
+      fallbackWatcher?.emit('add', fallback)
       await vi.waitFor(async () => {
         const decision = await dispatchPreExecute(
           harness.ctx,
           makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
         )
-        expect(decision).toEqual({ kind: 'allow' })
+        expect(decision).toEqual({ kind: 'deny', reason: 'fallback rules v2' })
       })
-      // Empty chain again: both the project and fallback candidates are
-      // watched through their ancestor directories; recreate the fallback.
-      const candidateWatcher = watchers.at(-1)
-      expect(candidateWatcher?.path.toLowerCase()).toBe(fallbackDir.toLowerCase())
-      writeFileSync(fallback, 'rules:\n  - match: { tools: [bash] }\n    action: deny\n    reason: fallback rules\n', 'utf8')
-      candidateWatcher?.emit('add', fallback)
-      await vi.waitFor(async () => {
-        const decision = await dispatchPreExecute(
-          harness.ctx,
-          makeExec({ name: 'bash', arguments: {}, agent: harness.agent }),
-        )
-        expect(decision).toEqual({ kind: 'deny', reason: 'fallback rules' })
-      })
+      expect(runtime.rulesFor(cwd).lastError).toBeUndefined()
+      expect(runtime.activeWatcherCount()).toBe(2)
+      expect(runtime.pendingReloadCount()).toBe(0)
     } finally {
+      warn.mockRestore()
       removeWorkspace(cwd)
       removeWorkspace(fallbackDir)
     }

@@ -53,6 +53,7 @@ import type { AppendPluginRecord } from './plugin-record.ts'
 import { touchesProtectedPolicyFile } from './policy-files.ts'
 import { formatRuleLintReport, lintRules } from './policy-lint.ts'
 import { redactSecrets } from './redaction.ts'
+import { runImportClaudeCommand } from './import-claude-command.ts'
 import { descriptorFor, effectsFor, validateToolDescriptor } from './tool-capabilities.ts'
 import type { ToolCapabilityDescriptor } from './tool-capabilities.ts'
 import { activeQuotaCalls, pruneQuotaCalls, quotaDenialReason, quotaMatches } from './quotas.ts'
@@ -78,7 +79,11 @@ interface LoadedRules {
   readonly compiled: CompiledRuleset
   /** Rules disabled by per-rule parse/compile errors; the rest of the policy stays active. */
   readonly issues?: readonly RuleFileIssue[]
-  /** Last FILE-level load error, when one is being reported (see {@link PermissionRulesRuntime.rulesFor}). */
+  /**
+   * Last FILE-level load/reload error being reported (see
+   * {@link PermissionRulesRuntime.rulesFor}); also set when a previously
+   * effective source is temporarily missing and the previous chain is kept.
+   */
   readonly lastError?: string
   /** `true` when the last initial load threw under `badFilePolicy: 'fail'`. */
   readonly failed?: true
@@ -745,25 +750,106 @@ export class PermissionRulesRuntime {
    * `/rules reload`). A bad file NEVER crashes the process: the previous
    * rules stay active, the error is logged and reported on the next
    * `/rules` output.
+   *
+   * A previously effective rule file that has disappeared from disk (an
+   * unlink during a delete/recreate save, transient mount loss, a renamed
+   * file) is TEMPORARY absence, not an empty policy: when no user rule source
+   * replaces it (no fallback and no `searchUp` file takes over), the previous
+   * compiled chain stays active with a warning and a degraded `lastError` — an
+   * HMR reload can never widen an allow-by-default policy to "no rules". An
+   * explicitly empty file (`rules: []`, or an empty/comment-only document)
+   * still loads as an intentional empty rule set because the source exists and
+   * resolves. Watchers for a missing source stay attached, and when the
+   * source's parent directory vanished too, a candidate watch on its deepest
+   * existing ancestor adopts the recreated file.
    * @param cwd - the workspace root.
    */
   reload(cwd: string): void {
     const key = this.cacheKey(cwd)
     const previous = this.byCwd.get(key)
+    const missing = this.missingSources(previous)
+    if (previous !== undefined && missing.length > 0) {
+      const nextUserSources = this.resolveUserSources(cwd)
+      if (nextUserSources.length === 0) {
+        this.retainTemporarilyMissing(key, cwd, previous, missing)
+        return
+      }
+      // A configured replacement (fallback or a `searchUp` parent file) takes
+      // over; record the disappearance, then load the replacement normally.
+      this.ctx.logger.warn(`permission-rules: rule source(s) missing for ${cwd}: ${missing.join(', ')}; loading the replacement chain ${nextUserSources.join(', ')}`)
+    }
     try {
       const loaded = this.load(cwd)
+      if (loaded.lastError !== undefined && previous !== undefined && (previous.compiled.rules.length > 0 || previous.failed === true)) {
+        // `badFilePolicy: 'ignore-with-warning'` reports a file-level failure
+        // as a degraded (empty) chain instead of throwing. On reload that is
+        // the same fail-open window as a missing file, so keep the previous
+        // compiled chain until a later reload parses successfully.
+        this.ctx.logger.warn(`permission-rules: reload failed for ${cwd}: ${loaded.lastError} (keeping previous rules)`)
+        this.byCwd.set(key, { ...previous, lastError: loaded.lastError })
+        this.reconcileWatch(key, [...new Set([...previous.sources, ...loaded.sources])])
+        return
+      }
+      // Close the gap between resolving sources above and reading them inside
+      // load(): if the last replacement vanished in between (or only the
+      // built-in baseline is left), keep the previous chain instead of an
+      // empty one.
+      const vanished = this.missingSources(previous)
+      if (previous !== undefined && vanished.length > 0 && this.resolveUserSources(cwd).length === 0) {
+        this.retainTemporarilyMissing(key, cwd, previous, vanished)
+        return
+      }
       this.byCwd.set(key, loaded)
       this.reconcileWatch(key, loaded.sources)
       this.ctx.logger.info(`permission-rules: reloaded ${loaded.compiled.rules.length} rule(s) from ${loaded.sources.join(', ') || '(empty rule set)'} for ${cwd}`)
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error)
       this.ctx.logger.warn(`permission-rules: reload failed for ${cwd}: ${message} (keeping previous rules)`)
-      if (previous !== undefined) this.byCwd.set(key, { ...previous, lastError: message })
-      else {
+      if (previous !== undefined) {
+        this.byCwd.set(key, { ...previous, lastError: message })
+        // Watch the retained chain and any replacement that can be fixed to
+        // recover on a later file event.
+        this.reconcileWatch(key, [...new Set([...previous.sources, ...this.resolveSources(cwd)])])
+      } else {
         const sources = this.resolveSources(cwd)
         this.byCwd.set(key, { cwd, sources, compiled: { rules: [], caseInsensitivePaths: this.config.caseInsensitivePaths }, lastError: message, failed: true })
         this.reconcileWatch(key, sources)
       }
+    }
+  }
+
+  /** Sources of `previous` that are no longer on disk (temporary absence). */
+  private missingSources(previous: LoadedRules | undefined): string[] {
+    return previous === undefined ? [] : previous.sources.filter(source => !existsSync(source))
+  }
+
+  /**
+   * Keep the previous compiled chain active because one of its sources is
+   * temporarily missing and no user rule source replaces it. The degraded
+   * state is recorded (`lastError` + warning) and every retained watcher keeps
+   * observing the source so a recreated file hot-reloads it.
+   */
+  private retainTemporarilyMissing(key: string, cwd: string, previous: LoadedRules, missing: readonly string[]): void {
+    const message = `rule file temporarily missing: ${missing.join(', ')} (keeping the previous ${previous.compiled.rules.length} rule(s) active)`
+    this.ctx.logger.warn(`permission-rules: reload for ${cwd} degraded: ${message}`)
+    this.byCwd.set(key, { ...previous, lastError: message })
+    this.reconcileWatch(key, previous.sources)
+    this.watchMissingSources(key, missing)
+  }
+
+  /**
+   * Keep a temporarily missing source's recreation observable. While its
+   * parent directory exists, Chokidar's file watcher re-emits `add`/`change`
+   * when the file returns (probed on chokidar v5: unlink → recreate still
+   * yields `change` + `add`). When the parent directory vanished too, that
+   * watcher is dead; drop it and put a candidate watch on the deepest existing
+   * ancestor so the recreated file is adopted through the normal upgrade path.
+   */
+  private watchMissingSources(cwd: string, missing: readonly string[]): void {
+    for (const source of missing) {
+      if (existsSync(dirname(source))) continue
+      this.dropWatcher(source)
+      this.attachCandidateWatch(cwd, source)
     }
   }
 
@@ -2220,6 +2306,13 @@ export class PermissionRulesRuntime {
       return { kind: 'success', text: prose.reloaded(rules.length, source) }
     }
     if (verb === 'list' && rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
+    if (verb === 'import-claude') {
+      const result = runImportClaudeCommand(rest.join(' '), cwd)
+      if (result.ok && result.writeResult?.applied) {
+        this.reload(cwd)
+      }
+      return { kind: result.ok ? 'success' : 'error', text: result.summary }
+    }
     if (verb === 'network') {
       if (rest.length > 0) return { kind: 'error', text: prose.unknownArg(invocation.rawInput.trim()) }
       return this.networkCommand(prose)
@@ -2623,7 +2716,11 @@ export class PermissionRulesRuntime {
   /** Attach (once per file path) the Chokidar watcher feeding {@link reload}. */
   private attachWatch(cwd: string, source: string): void {
     if (!this.config.watch || source === '' || (this.config.builtin.enabled && source === this.config.builtin.path)) return
-    const existing = this.watchers.get(source)
+    // Canonical key: a watch-driven reload re-resolves a relative rulesFile
+    // from the case-folded cache key on Windows, so the same file can arrive
+    // with different ASCII case than at its first attach.
+    const watcherKey = this.cacheKey(source)
+    const existing = this.watchers.get(watcherKey)
     if (existing !== undefined) {
       existing.cwds.add(cwd)
       return
@@ -2631,14 +2728,14 @@ export class PermissionRulesRuntime {
     const cwds = new Set([cwd])
     const polling = this.watchPollingFor(source)
     const watcher = chokidar.watch(source, { persistent: true, ignoreInitial: true, ...(polling ? POLLING_WATCH_OPTIONS : {}) })
-    const onEvent = (): void => this.scheduleReload(source)
+    const onEvent = (): void => this.scheduleReload(watcherKey)
     watcher.on('add', onEvent)
     watcher.on('change', onEvent)
     watcher.on('unlink', onEvent)
     watcher.on('error', (error: unknown) => {
       this.ctx.logger.warn(`permission-rules: watcher error on ${source}: ${String(error)}`)
     })
-    this.watchers.set(source, {
+    this.watchers.set(watcherKey, {
       cwds,
       close: () => {
         void watcher.close().catch((error: unknown) => {
@@ -2647,12 +2744,12 @@ export class PermissionRulesRuntime {
       },
     })
     this.ctx.effect(() => () => {
-      this.watchers.get(source)?.close()
-      this.watchers.delete(source)
-      const timer = this.timers.get(source)
+      this.watchers.get(watcherKey)?.close()
+      this.watchers.delete(watcherKey)
+      const timer = this.timers.get(watcherKey)
       if (timer !== undefined) {
         clearTimeout(timer)
-        this.timers.delete(source)
+        this.timers.delete(watcherKey)
       }
     })
   }
@@ -2670,8 +2767,12 @@ export class PermissionRulesRuntime {
    * deeper ancestors are discovered on the next load.
    */
   private reconcileWatch(cwd: string, sources: readonly string[]): void {
+    // Windows paths may differ in ASCII case between the cache key (folded),
+    // the source strings, and candidate paths built from the key; compare by
+    // canonical key so one file never gets two watcher entries.
+    const sourceKeys = new Set(sources.map(source => this.cacheKey(source)))
     for (const [watchedSource, entry] of this.watchers) {
-      if (!sources.includes(watchedSource)) {
+      if (!sourceKeys.has(this.cacheKey(watchedSource))) {
         entry.cwds.delete(cwd)
         entry.candidates?.delete(cwd)
       }
@@ -2679,7 +2780,7 @@ export class PermissionRulesRuntime {
     this.pruneWatchers()
     for (const source of sources) this.attachWatch(cwd, source)
     for (const candidate of this.candidateSources(cwd)) {
-      if (sources.includes(candidate) || existsSync(candidate)) continue
+      if (sourceKeys.has(this.cacheKey(candidate)) || existsSync(candidate)) continue
       this.attachCandidateWatch(cwd, candidate)
     }
   }
@@ -2719,7 +2820,10 @@ export class PermissionRulesRuntime {
     if (!this.config.watch) return
     const parent = dirname(candidate)
     const dir = this.deepestExistingDir(parent)
-    const existing = this.watchers.get(dir)
+    // Key candidate watchers by the canonical path (case-folded on Windows),
+    // so differently-spelled paths to one directory share one entry.
+    const watcherKey = this.cacheKey(dir)
+    const existing = this.watchers.get(watcherKey)
     if (existing !== undefined) {
       existing.cwds.add(cwd)
       existing.candidates?.set(cwd, candidate)
@@ -2745,11 +2849,11 @@ export class PermissionRulesRuntime {
     const startsWithPath = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase().startsWith(b.toLowerCase()) : a.startsWith(b))
     const onEvent = (event: string, path: string): void => {
       if (event === 'unlinkDir' && samePath(path, dir)) {
-        this.watchers.delete(dir)
-        const timer = this.timers.get(dir)
+        this.watchers.delete(watcherKey)
+        const timer = this.timers.get(watcherKey)
         if (timer !== undefined) {
           clearTimeout(timer)
-          this.timers.delete(dir)
+          this.timers.delete(watcherKey)
         }
         void watcher.close().catch((error: unknown) => {
           this.ctx.logger.warn(`permission-rules: failed to close watcher on ${dir}: ${String(error)}`)
@@ -2759,7 +2863,7 @@ export class PermissionRulesRuntime {
       if (dir !== parent && event === 'addDir' && (samePath(path, parent) || startsWithPath(path, parent + sep))) {
         this.attachCandidateWatch(cwd, candidate)
       }
-      this.scheduleReload(dir)
+      this.scheduleReload(watcherKey)
     }
     watcher.on('add', (path: string) => onEvent('add', path))
     watcher.on('addDir', (path: string) => onEvent('addDir', path))
@@ -2769,7 +2873,7 @@ export class PermissionRulesRuntime {
     watcher.on('error', (error: unknown) => {
       this.ctx.logger.warn(`permission-rules: watcher error on ${dir}: ${String(error)}`)
     })
-    this.watchers.set(dir, {
+    this.watchers.set(watcherKey, {
       cwds,
       candidates,
       close: () => {
@@ -2779,12 +2883,12 @@ export class PermissionRulesRuntime {
       },
     })
     this.ctx.effect(() => () => {
-      this.watchers.get(dir)?.close()
-      this.watchers.delete(dir)
-      const timer = this.timers.get(dir)
+      this.watchers.get(watcherKey)?.close()
+      this.watchers.delete(watcherKey)
+      const timer = this.timers.get(watcherKey)
       if (timer !== undefined) {
         clearTimeout(timer)
-        this.timers.delete(dir)
+        this.timers.delete(watcherKey)
       }
     })
   }
@@ -2797,6 +2901,20 @@ export class PermissionRulesRuntime {
       const parent = dirname(current)
       if (parent === current) return current
       current = parent
+    }
+  }
+
+  /** Close and drop one watcher and its pending debounce timer (used when the watched file's parent vanished). */
+  private dropWatcher(source: string): void {
+    const key = this.cacheKey(source)
+    const entry = this.watchers.get(key)
+    if (entry === undefined) return
+    entry.close()
+    this.watchers.delete(key)
+    const timer = this.timers.get(key)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.timers.delete(key)
     }
   }
 

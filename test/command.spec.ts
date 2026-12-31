@@ -5,7 +5,7 @@
  * @module dsh-permission-rules/test/command.spec
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { dispatchPreExecute, makeExec, mountHarness, removeWorkspace, tempWorkspace } from './harness.ts'
@@ -92,6 +92,31 @@ describe('/rules command', () => {
       const statusText = status?.result.text ?? ''
       expect(statusText).toContain('2 rule(s)')
       expect(statusText).toContain('last reload failed')
+    } finally {
+      removeWorkspace(cwd)
+    }
+  })
+
+  it('reload of a deleted file keeps the previous rules and reports the temporary absence', async () => {
+    const cwd = workspaceWithRules('rules:\n  - match: { tools: [bash] }\n    action: deny\n    reason: no bash\n')
+    const harness = await mountHarness({}, { cwd })
+    try {
+      // Load the file first so there IS a previous rule set to keep.
+      await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
+      rmSync(join(cwd, '.dsh', 'rules.yaml'))
+      const execution = await harness.ctx.commands.execute(harness.agent, '/rules reload', [], new AbortController().signal)
+      expect(execution?.result.kind).toBe('error')
+      const text = execution?.result.kind === 'error' ? execution.result.text : ''
+      expect(text).toContain('Reload failed')
+      expect(text).toContain('temporarily missing')
+      expect(text).toContain('previous rules are still active')
+      // No empty-rule fail-open window: the deleted file's deny rule still decides.
+      const decision = await dispatchPreExecute(harness.ctx, makeExec({ name: 'bash', arguments: {}, agent: harness.agent }))
+      expect(decision).toEqual({ kind: 'deny', reason: 'no bash' })
+      const status = await harness.ctx.commands.execute(harness.agent, '/rules', [], new AbortController().signal)
+      expect(status?.result.kind).toBe('error')
+      expect(status?.result.text ?? '').toContain('1 rule(s)')
+      expect(status?.result.text ?? '').toContain('temporarily missing')
     } finally {
       removeWorkspace(cwd)
     }

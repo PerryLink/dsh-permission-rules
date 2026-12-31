@@ -209,7 +209,8 @@ rules:
 - **文件级**错误（非法 YAML、未知顶层字段、`rules` 不是列表、超 `maxRules`）仍按 `badFilePolicy` 处理：`fail`（默认）时首个使用该工作区的工具调用响亮失败；`ignore-with-warning` 时告警并降级为空规则集。
 - **单条规则**错误（坏 glob/正则、易回溯模式、未知字段/action、缺失 reason）不再连坐整份文件：该条被禁用，报错带上规则下标（`rules` 列表中的 0 基位置，显示为第 N 条）与所在文件，其余规则照常生效。插件挂载和每个会话创建时会把降级状态汇总到启动提示，`/rules` 以 error 状态（GUI 中显示为错误）逐条列出被禁用的规则（issue #49）。编辑器保存仍是严格校验：手写的非法规则会被拒绝并返回错误，不会被静默丢弃。
 - 绝对 `rulesFile` 或配置的 `fallbackPath` 在插件挂载时即校验：缺失或文件级非法直接挂载失败；文件内单条规则非法只禁用该条。
-- 文件变更后经 Chokidar 去抖重读（`watch`、`watchStabilityThresholdMs`）；文件级重读失败保留旧规则、只告警，绝不崩溃；单条规则错误只禁用该条。`/rules reload` 手动触发同样路径；`/rules decisions` 回放审计轨迹，`/rules test` 对假设调用干跑规则。
+- 文件变更后经 Chokidar 去抖重读（`watch`、`watchStabilityThresholdMs`）；文件级重读失败保留旧规则、只告警，绝不崩溃；`ignore-with-warning` 下会降级为空链的重读同样保留上一版链，直到后续解析成功（首次加载仍按 `badFilePolicy` 降级）；单条规则错误只禁用该条。`/rules reload` 手动触发同样路径；`/rules decisions` 回放审计轨迹，`/rules test` 对假设调用干跑规则。
+- 已加载的规则文件若从磁盘消失（删除、原子替换空窗、临时挂载丢失）按**临时缺失**处理，而不是空策略：当没有 fallback 或 `searchUp` 上级文件接管时，上一版编译后的规则链继续生效，同时记录告警并在 `/rules` 中显示降级状态——重载期间绝不会退化成空规则链而放行 `defaultAction: allow` 的调用。显式空规则文件（`rules: []`，或空文件/仅注释文档）因文件确实存在，仍会作为有意为空规则集生效。缺失源会保留监听（父目录也消失时退回到最近存在祖先目录的候选监听），重建后自动热重载。
 - 预期存在但缺失的规则文件（未生效的项目文件、被删除后的 fallback）会通过其最近存在祖先目录被监听：会话中途创建即自动采纳，无需手动重载。`searchUp` 下只监听 cwd 层级的候选——更上层祖先新建规则文件仍需 `/rules reload`。
 - `/rules` 列出当前规则（`list` 为显式别名）；多文件链中每条规则行标注自己的来源文件。`builtin.immutable`（默认 true）把随附基线设为不可覆盖的底线；除非工作区列入 `trustedProjectRoots` 或设 `projectRules: trusted`，项目本地 `allow` 规则默认禁用。
 - `/rules profile [name|none]`、`/rules grants`、`/rules grant <rule-id>`、`/rules revoke <rule-id>` 管理会话的叠加配置档与显式 ask 授权。授权只由用户命令产生，绝不从模型或审批结果推断。

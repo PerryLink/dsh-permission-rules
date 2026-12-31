@@ -38,7 +38,11 @@ interface LoadedRules {
     readonly compiled: CompiledRuleset;
     /** Rules disabled by per-rule parse/compile errors; the rest of the policy stays active. */
     readonly issues?: readonly RuleFileIssue[];
-    /** Last FILE-level load error, when one is being reported (see {@link PermissionRulesRuntime.rulesFor}). */
+    /**
+     * Last FILE-level load/reload error being reported (see
+     * {@link PermissionRulesRuntime.rulesFor}); also set when a previously
+     * effective source is temporarily missing and the previous chain is kept.
+     */
     readonly lastError?: string;
     /** `true` when the last initial load threw under `badFilePolicy: 'fail'`. */
     readonly failed?: true;
@@ -266,9 +270,39 @@ export declare class PermissionRulesRuntime {
      * `/rules reload`). A bad file NEVER crashes the process: the previous
      * rules stay active, the error is logged and reported on the next
      * `/rules` output.
+     *
+     * A previously effective rule file that has disappeared from disk (an
+     * unlink during a delete/recreate save, transient mount loss, a renamed
+     * file) is TEMPORARY absence, not an empty policy: when no user rule source
+     * replaces it (no fallback and no `searchUp` file takes over), the previous
+     * compiled chain stays active with a warning and a degraded `lastError` — an
+     * HMR reload can never widen an allow-by-default policy to "no rules". An
+     * explicitly empty file (`rules: []`, or an empty/comment-only document)
+     * still loads as an intentional empty rule set because the source exists and
+     * resolves. Watchers for a missing source stay attached, and when the
+     * source's parent directory vanished too, a candidate watch on its deepest
+     * existing ancestor adopts the recreated file.
      * @param cwd - the workspace root.
      */
     reload(cwd: string): void;
+    /** Sources of `previous` that are no longer on disk (temporary absence). */
+    private missingSources;
+    /**
+     * Keep the previous compiled chain active because one of its sources is
+     * temporarily missing and no user rule source replaces it. The degraded
+     * state is recorded (`lastError` + warning) and every retained watcher keeps
+     * observing the source so a recreated file hot-reloads it.
+     */
+    private retainTemporarilyMissing;
+    /**
+     * Keep a temporarily missing source's recreation observable. While its
+     * parent directory exists, Chokidar's file watcher re-emits `add`/`change`
+     * when the file returns (probed on chokidar v5: unlink → recreate still
+     * yields `change` + `add`). When the parent directory vanished too, that
+     * watcher is dead; drop it and put a candidate watch on the deepest existing
+     * ancestor so the recreated file is adopted through the normal upgrade path.
+     */
+    private watchMissingSources;
     /**
      * The match context `when`/`agents` conditions evaluate against: host
      * facts plus the caller's agent-identity candidates derived from the
@@ -866,6 +900,8 @@ export declare class PermissionRulesRuntime {
     private attachCandidateWatch;
     /** The deepest existing ancestor directory of `dir` (candidate watchers target directories, never missing files). */
     private deepestExistingDir;
+    /** Close and drop one watcher and its pending debounce timer (used when the watched file's parent vanished). */
+    private dropWatcher;
     /** Close and drop watchers whose workspace sets are empty, clearing their debounce timers. */
     private pruneWatchers;
     /**

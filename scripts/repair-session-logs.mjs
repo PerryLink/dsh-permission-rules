@@ -33,7 +33,9 @@
  *   - `session[.vN].jsonl.zstd` — a concatenation of checksummed Zstandard
  *     frames (frame 1 = header line, later frames = durable append batches);
  *     each frame is decompressed, filtered, and recompressed independently
- *     so frame boundaries survive.
+ *     so frame boundaries survive. A structurally incomplete (torn) final
+ *     frame is never silently dropped: the complete frames are rewritten and
+ *     the torn tail's raw bytes are appended back verbatim (with a warning).
  *   - `session[.vN].jsonl` — plaintext JSONL lines.
  * Every generation-addressed log is discovered by the canonical basename
  * (`session.jsonl` for v0/v1, `session.v2.jsonl` for the `0.1.3-alpha` line,
@@ -48,6 +50,7 @@
  *   node scripts/repair-session-logs.mjs repair --types a/b,c/d
  *
  * `--home` defaults to `$env:DSH_HOME/sessions` or `~/.dsh/sessions`.
+ * A missing or invalid option value prints usage and exits 2 (never crashes).
  * The default target set is the log-only audit vocabulary owned by the
  * dsh-permission-rules / dsh-auto-review plugins (all five `autoReview/*`
  * event types — `state`, `verdict`, `circuit`, `override`, `rejection`);
@@ -314,14 +317,40 @@ function readLog(path) {
   }
 }
 
+/** A CLI usage/argument error: printed with the usage line and exit 2, never a stack trace. */
+class UsageError extends Error {}
+
+/** Event types accepted by `--types`: one non-empty `namespace/type` name. */
+const EVENT_TYPE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/** Validate a comma-separated `--types` argument into a deduplicated list. */
+function parseTypes(value) {
+  const types = value.split(',')
+  if (types.some(type => !EVENT_TYPE_PATTERN.test(type))) {
+    throw new UsageError(`--types expects comma-separated event types (namespace/type); got ${JSON.stringify(value)}`)
+  }
+  return [...new Set(types)]
+}
+
 function parseArgs(argv) {
-  const args = { mode: undefined, home: undefined, dryRun: false, types: DEFAULT_TARGET_TYPES }
+  const args = { mode: undefined, home: undefined, dryRun: false, types: [...DEFAULT_TARGET_TYPES] }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === 'scan' || arg === 'repair' || arg === 'strip') args.mode = arg
-    else if (arg === '--home') args.home = argv[++i]
-    else if (arg === '--dry-run') args.dryRun = true
-    else if (arg === '--types') args.types = argv[++i].split(',')
+    if (arg === 'scan' || arg === 'repair' || arg === 'strip') {
+      if (args.mode !== undefined) throw new UsageError(`multiple modes: ${args.mode}, ${arg}`)
+      args.mode = arg
+    } else if (arg === '--home') {
+      const value = argv[++i]
+      if (value === undefined || value === '' || value.startsWith('--')) throw new UsageError('--home requires a directory')
+      args.home = value
+    } else if (arg === '--dry-run') args.dryRun = true
+    else if (arg === '--types') {
+      const value = argv[++i]
+      if (value === undefined || value === '' || value.startsWith('--')) throw new UsageError('--types requires a comma-separated list of event types (namespace/type)')
+      args.types = parseTypes(value)
+    } else {
+      throw new UsageError(`unknown argument: ${arg}`)
+    }
   }
   return args
 }
@@ -331,8 +360,19 @@ function usage() {
   process.exit(2)
 }
 
-const args = parseArgs(process.argv.slice(2))
-if (args.mode === undefined) usage()
+function usageError(error) {
+  console.error(`error: ${error.message}`)
+  usage()
+}
+
+let args
+try {
+  args = parseArgs(process.argv.slice(2))
+} catch (error) {
+  if (error instanceof UsageError) usageError(error)
+  throw error
+}
+if (args.mode === undefined) usageError(new UsageError('missing mode (scan, repair or strip)'))
 const home = args.home ?? process.env.DSH_HOME
 const root = home !== undefined ? resolve(home, 'sessions') : join(homedir(), '.dsh', 'sessions')
 if (!existsSync(root)) {
@@ -380,7 +420,13 @@ for (const path of logs) {
       const backup = `${path}.bak-${Date.now()}`
       renameSync(path, backup)
       const content = log.compressed
-        ? Buffer.concat(newFrames.map(frame => zstdCompressSync(frame.text, CHECKSUM_OPTIONS)))
+        ? Buffer.concat([
+            ...newFrames.map(frame => zstdCompressSync(frame.text, CHECKSUM_OPTIONS)),
+            // Rewritten complete frames + the torn tail's ORIGINAL bytes,
+            // appended verbatim so the warning above stays truthful and the
+            // harness's torn-tail recovery still finds the incomplete frame.
+            ...(log.tornStart === undefined ? [] : [log.buffer.subarray(log.tornStart)]),
+          ])
         : Buffer.from(newFrames[0].text, 'utf8')
       writeFileSync(path, content)
       console.log(`${strip ? 'stripped' : 'repaired'} ${path} (${fileChanged} row(s) ${strip ? 'removed' : 'marked ignorable'}; backup: ${backup})`)
