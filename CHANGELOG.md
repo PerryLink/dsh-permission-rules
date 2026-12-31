@@ -1,3 +1,8 @@
+## v0.11.1 - 2026-12-31
+
+- Security: detect shell command substitution (`$(...)` and backticks outside single quotes) in `detectShellObfuscation`, and harden IPv4-mapped IPv6 loopback matching while preserving loopback short-circuit order.
+- Docs: standardize 11-language READMEs with version-sync lines, expand the README sync gate to 11 languages, and update the package files glob.
+
 ## v0.11.0 - 2026-12-31
 
 - Feature: add Claude Code `settings.json` permission compiler and `/rules import-claude` command (`src/import-claude-command.ts`) to migrate external allow/deny/ask rules cleanly into `.dsh/rules.yaml`.
