@@ -10,6 +10,24 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/dsh-permission-rules-shot01-settings-editor.png" alt="Captura real de Settings Permission Rules y lista blanca de proxy" width="100%">
+  <br><sub>Captura real de DSH Web UI: editor YAML <code>Settings → Permission Rules</code> y lista blanca del proxy HTTP/CONNECT</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot02-rules-test-deny.png" alt="Prueba /rules test con veredicto deny y desofuscación" width="100%">
+      <br><sub><code>/rules test</code> con coincidencia <code>deny</code>, origen de la regla y desofuscación de shell</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot03-rules-doctor.png" alt="Salida de /rules doctor y /rules decisions" width="100%">
+      <br><sub><code>/rules doctor</code> y <code>/rules decisions</code> con línea base inmutable y registro de auditoría</sub>
+    </td>
+  </tr>
+</table>
+
 <!-- automd:compat -->
 > Compatibilidad: DSH `>=0.4.0-rc.1 <0.5.0-0` (alineado con `0.4.1-alpha.1` y bloqueo monótono `tools/pre-execute` / `ctx.tools.guard()` bajo PTC `run_code`) · Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · Verificado en `dsh-v0.4.1-alpha.1` (2026-12-29)
 <!-- /automd:compat -->

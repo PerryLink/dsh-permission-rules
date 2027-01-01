@@ -10,6 +10,24 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/dsh-permission-rules-shot01-settings-editor.png" alt="dsh-permission-rules Settings Permission Rules エディタとプロキシ許可リスト" width="100%">
+  <br><sub>実機 DSH Web UI：<code>Settings → Permission Rules</code> の YAML ルールエディタとローカル HTTP/CONNECT プロキシ</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot02-rules-test-deny.png" alt="dsh-permission-rules /rules test の deny 判定と難読化解除" width="100%">
+      <br><sub><code>/rules test</code> で <code>deny</code> 判定・適用ルール・シェル解析結果を確認</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot03-rules-doctor.png" alt="dsh-permission-rules /rules doctor と /rules decisions の監査ログ" width="100%">
+      <br><sub><code>/rules doctor</code> と <code>/rules decisions</code> による安全ベースラインと判定監査ログ</sub>
+    </td>
+  </tr>
+</table>
+
 <!-- automd:compat -->
 > 互換性：DSH `>=0.4.0-rc.1 <0.5.0-0`（`0.4.1-alpha.1` および PTC `run_code` 下の単調 `tools/pre-execute` / `ctx.tools.guard()` 対応）· Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · 検証済み `dsh-v0.4.1-alpha.1`（2026-12-29）
 <!-- /automd:compat -->

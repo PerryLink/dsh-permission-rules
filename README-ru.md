@@ -10,6 +10,24 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/dsh-permission-rules-shot01-settings-editor.png" alt="Реальный скриншот Settings Permission Rules и белого списка прокси" width="100%">
+  <br><sub>Реальный DSH Web UI: YAML-редактор <code>Settings → Permission Rules</code> и белый список локального HTTP/CONNECT-прокси</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot02-rules-test-deny.png" alt="Проверка /rules test с вердиктом deny" width="100%">
+      <br><sub><code>/rules test</code> с вердиктом <code>deny</code>, источником правила и деобфускацией shell</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot03-rules-doctor.png" alt="Вывод /rules doctor и /rules decisions" width="100%">
+      <br><sub><code>/rules doctor</code> и <code>/rules decisions</code>: неизменяемая база безопасности и журнал аудита</sub>
+    </td>
+  </tr>
+</table>
+
 <!-- automd:compat -->
 > Совместимость: DSH `>=0.4.0-rc.1 <0.5.0-0` (согласовано с `0.4.1-alpha.1` и монотонным `tools/pre-execute` / `ctx.tools.guard()` в режиме PTC `run_code`) · Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · Проверено на `dsh-v0.4.1-alpha.1` (2026-12-29)
 <!-- /automd:compat -->

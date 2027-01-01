@@ -10,6 +10,24 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/dsh-permission-rules-shot01-settings-editor.png" alt="dsh-permission-rules Settings Permission Rules 편집기와 프록시 허용 목록" width="100%">
+  <br><sub>실제 DSH Web UI: <code>Settings → Permission Rules</code> YAML 규칙 편집기와 로컬 HTTP/CONNECT 프록시 허용 목록</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot02-rules-test-deny.png" alt="dsh-permission-rules /rules test deny 판정 및 역난독화" width="100%">
+      <br><sub><code>/rules test</code> 모의 실행으로 <code>deny</code> 판정·규칙 출처·셸 역난독화 결과 확인</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot03-rules-doctor.png" alt="dsh-permission-rules /rules doctor 및 /rules decisions 감사 로그" width="100%">
+      <br><sub><code>/rules doctor</code>와 <code>/rules decisions</code>로 불변 보안 기준선 및 최근 판정 감사 로그 확인</sub>
+    </td>
+  </tr>
+</table>
+
 <!-- automd:compat -->
 > 호환성: DSH `>=0.4.0-rc.1 <0.5.0-0` (`0.4.1-alpha.1` 및 기본 PTC `run_code` 하 단조 `tools/pre-execute` / `ctx.tools.guard()` 정렬) · Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · 최근 검증 `dsh-v0.4.1-alpha.1` (2026-12-29)
 <!-- /automd:compat -->

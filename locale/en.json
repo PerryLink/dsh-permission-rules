@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Permission Rules",
-    "description": "Take back decision authority over tool calls — every allow / deny / ask lives in YAML, deterministic, instant, and auditable.",
-    "detail": "README-en.md"
+    "description": "Declarative YAML permission rules and local process network proxy for DeepSeek Harness: zero model-tool overhead, monotonic allow/deny/ask, hot reload, and audit.",
+    "detail": "docs/MARKET-en.md"
   }
 }

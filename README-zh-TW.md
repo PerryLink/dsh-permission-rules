@@ -10,6 +10,24 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/dsh-permission-rules-shot01-settings-editor.png" alt="dsh-permission-rules Settings → Permission Rules 規則編輯器與代理白名單實拍" width="100%">
+  <br><sub>真實 DSH Web UI 截圖：<code>Settings → Permission Rules</code> 有序 YAML 規則編輯器與本地 HTTP/CONNECT 代理白名單面板</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot02-rules-test-deny.png" alt="dsh-permission-rules /rules test 命中 deny 裁決與反混淆解析" width="100%">
+      <br><sub><code>/rules test</code> 離線試跑命中 <code>deny</code>，清楚輸出規則來源與 shell 反混淆解析結果</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot03-rules-doctor.png" alt="dsh-permission-rules /rules doctor 與 /rules decisions 審計流水" width="100%">
+      <br><sub><code>/rules doctor</code> 與 <code>/rules decisions</code> 展示不可變安全基線、代理邊界與最近裁決審計流水</sub>
+    </td>
+  </tr>
+</table>
+
 <!-- automd:compat -->
 > 相容性：DSH `>=0.4.0-rc.1 <0.5.0-0`（已對齊 `0.4.1-alpha.1` 與預設 PTC `run_code` 下的 `tools/pre-execute` / `ctx.tools.guard()` 單調攔截）· Node `^24.22.3 || >=26.13.1` · 授權 `Apache-2.0` · 最近核驗 `dsh-v0.4.1-alpha.1`（2026-12-29）
 <!-- /automd:compat -->

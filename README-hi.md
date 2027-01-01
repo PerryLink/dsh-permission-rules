@@ -10,6 +10,24 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/dsh-permission-rules-shot01-settings-editor.png" alt="dsh-permission-rules Settings Permission Rules संपादक और प्रॉक्सी श्वेतसूची" width="100%">
+  <br><sub>वास्तविक DSH Web UI: <code>Settings → Permission Rules</code> YAML नियम संपादक और स्थानीय HTTP/CONNECT प्रॉक्सी</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot02-rules-test-deny.png" alt="dsh-permission-rules /rules test deny निर्णय और शेल विश्लेषण" width="100%">
+      <br><sub><code>/rules test</code> ड्राई-रन में <code>deny</code> निर्णय, नियम स्रोत और शेल डी-ऑब्फ़स्केशन</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot03-rules-doctor.png" alt="dsh-permission-rules /rules doctor और /rules decisions ऑडिट लॉग" width="100%">
+      <br><sub><code>/rules doctor</code> और <code>/rules decisions</code> में अपरिवर्तनीय सुरक्षा बेसलाइन व हालिया ऑडिट लॉग</sub>
+    </td>
+  </tr>
+</table>
+
 <!-- automd:compat -->
 > संगतता: DSH `>=0.4.0-rc.1 <0.5.0-0` (`0.4.1-alpha.1` और डिफ़ॉल्ट PTC `run_code` में मोनोटोनिक `tools/pre-execute` / `ctx.tools.guard()` के अनुकूल) · Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · सत्यापित `dsh-v0.4.1-alpha.1` (2026-12-29)
 <!-- /automd:compat -->

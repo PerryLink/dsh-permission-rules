@@ -10,6 +10,24 @@ Current version `v0.11.1` · `DSH >=0.3.0-rc.4 <0.5.0-0` · `Node ^24.22.3 || >=
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/dsh-permission-rules-shot01-settings-editor.png" alt="dsh-permission-rules Settings Permission Rules editor and proxy whitelist real capture" width="100%">
+  <br><sub>Real DSH Web UI capture: <code>Settings → Permission Rules</code> YAML rule editor and local HTTP/CONNECT proxy whitelist</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot02-rules-test-deny.png" alt="dsh-permission-rules /rules test deny verdict and deobfuscation" width="100%">
+      <br><sub><code>/rules test</code> dry-run matching <code>deny</code> with rule provenance and shell deobfuscation</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/dsh-permission-rules-shot03-rules-doctor.png" alt="dsh-permission-rules /rules doctor and /rules decisions audit trail" width="100%">
+      <br><sub><code>/rules doctor</code> and <code>/rules decisions</code> showing immutable baselines, proxy scope, and recent verdicts</sub>
+    </td>
+  </tr>
+</table>
+
 <!-- automd:compat -->
 > Compatibility: DSH `>=0.4.0-rc.1 <0.5.0-0` (aligned with `0.4.1-alpha.1` and monotonic `tools/pre-execute` / `ctx.tools.guard()` under default PTC `run_code`) · Node `^24.22.3 || >=26.13.1` · `Apache-2.0` · Verified on `dsh-v0.4.1-alpha.1` (2026-12-29)
 <!-- /automd:compat -->
