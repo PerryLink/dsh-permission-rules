@@ -1,3 +1,9 @@
+
+## v0.11.2 - 2027-01-02
+
+- Docs: standardize the 11-language READMEs, market docs, and documentation gate.
+- Release: patch version bump.
+
 ## v0.11.1 - 2026-12-31
 
 - Security: detect shell command substitution (`$(...)` and backticks outside single quotes) in `detectShellObfuscation`, and harden IPv4-mapped IPv6 loopback matching while preserving loopback short-circuit order.
